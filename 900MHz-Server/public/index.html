@@ -6,6 +6,23 @@
   <title>900MHz Server Viewer</title>
   <link rel="stylesheet" href="/styles.css" />
   <script src="/socket.io/socket.io.js"></script>
+  <script src="/esp32-animations.js"></script>
+  <style>
+    .seg-btn {
+      cursor: pointer;
+      transition: fill 0.12s ease, opacity 0.12s ease, filter 0.12s ease;
+    }
+    .seg-btn:hover {
+      filter: brightness(0.86);
+      stroke: #171717;
+      stroke-width: 1;
+    }
+    .seg-btn:focus {
+      outline: none;
+      stroke: #059669;
+      stroke-width: 1.4;
+    }
+  </style>
 </head>
 <body class="bg-white text-neutral-900 antialiased selection:bg-neutral-900 selection:text-white">
   <div class="min-h-screen max-w-6xl mx-auto px-4 sm:px-6 py-8">
@@ -84,13 +101,186 @@
       </div>
     </header>
 
-    <!-- Live Visual Tracking HUD (8x Seven-Segment Displays) -->
+    <!-- ==================================================================== -->
+    <!-- SECTION 1: ESP32 常態循環模擬視覺呈現 (1:1 對應 ESP32 04_Animations.ino) -->
+    <!-- ==================================================================== -->
+    <section class="mb-7 hud-frame border border-neutral-200 bg-white p-4 sm:p-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3 pb-3 border-b border-neutral-100">
+        <div class="flex items-center gap-2.5">
+          <span class="w-1.5 h-4 bg-neutral-900 inline-block"></span>
+          <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-neutral-900">
+            ESP32 常態循環即時模擬 (Normal Cycle Simulator · 44.8s Loop)
+          </h2>
+          <span id="sim-phase-badge" class="text-[11px] font-mono font-semibold px-2 py-0.5 border border-emerald-200 bg-emerald-50 text-emerald-700">
+            01 // 常亮 10s
+          </span>
+        </div>
+
+        <div class="flex items-center gap-2.5 text-xs font-mono">
+          <span id="sim-timer-text" class="tabular-nums text-neutral-600">00.0s / 44.8s</span>
+          <button
+            id="btn-sim-toggle"
+            type="button"
+            class="px-2.5 py-1 text-[11px] font-mono font-semibold border border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
+          >
+            暫停模擬
+          </button>
+        </div>
+      </div>
+
+      <!-- Phase Jump Strip (5 Phases of Normal Cycle) -->
+      <div id="sim-phase-tabs" class="mb-4 grid grid-cols-2 lg:grid-cols-5 gap-2 text-[11px] font-mono">
+        <button type="button" data-sim-phase="0" class="sim-phase-btn px-3 py-2 border text-left transition cursor-pointer">
+          <div class="font-bold">01 // 全體常亮</div>
+          <div class="text-[10px] opacity-75">10.0s · 100 PWM</div>
+        </button>
+        <button type="button" data-sim-phase="1" class="sim-phase-btn px-3 py-2 border text-left transition cursor-pointer">
+          <div class="font-bold">02 // 效果 1 貪吃蛇</div>
+          <div class="text-[10px] opacity-75">10.2s · 繞 3 圈</div>
+        </button>
+        <button type="button" data-sim-phase="2" class="sim-phase-btn px-3 py-2 border text-left transition cursor-pointer">
+          <div class="font-bold">03 // 效果 3 翻轉</div>
+          <div class="text-[10px] opacity-75">4.6s · 隨機 5/100</div>
+        </button>
+        <button type="button" data-sim-phase="3" class="sim-phase-btn px-3 py-2 border text-left transition cursor-pointer">
+          <div class="font-bold">04 // 全體常亮</div>
+          <div class="text-[10px] opacity-75">10.0s · 100 PWM</div>
+        </button>
+        <button type="button" data-sim-phase="4" class="sim-phase-btn px-3 py-2 border text-left transition cursor-pointer">
+          <div class="font-bold">05 // 雙圖案 A↔B</div>
+          <div class="text-[10px] opacity-75">10.0s · 每秒×5 輪</div>
+        </button>
+      </div>
+
+      <!-- Unified 8-Digit SVG Live Simulator Canvas -->
+      <div class="w-full bg-neutral-950 border border-neutral-800 px-3 sm:px-6 py-5 sm:py-6 overflow-x-auto">
+        <div class="min-w-[580px] max-w-4xl mx-auto">
+          <svg
+            id="sim-canvas-svg"
+            viewBox="-25 -22 930 214"
+            class="w-full h-auto block"
+            role="img"
+            aria-label="ESP32 Normal Cycle Live 8-Digit 7-Segment Simulation"
+          >
+            <defs>
+              <pattern id="sim-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+                <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#18181b" stroke-width="1" />
+              </pattern>
+            </defs>
+            <rect x="-25" y="-22" width="930" height="214" fill="url(#sim-grid)" />
+            <g id="sim-digits-layer"></g>
+          </svg>
+        </div>
+      </div>
+
+      <!-- Progress Bar & Telemetry -->
+      <div class="mt-3">
+        <div class="w-full h-1.5 bg-neutral-100 border border-neutral-200 overflow-hidden mb-2">
+          <div id="sim-progress-bar" class="h-full bg-emerald-600 transition-none" style="width: 0%;"></div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-neutral-500">
+          <span id="sim-status-detail">PHASE 1 · 全體 56 段恆亮 100 PWM</span>
+          <span id="sim-pwm-legend" class="flex items-center gap-3">
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 inline-block bg-amber-300 border border-amber-400"></span>100 PWM</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 inline-block bg-amber-300/25 border border-amber-400/50"></span>5 PWM (效果3)</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 inline-block bg-neutral-700 border border-neutral-600"></span>0 PWM</span>
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- SECTION 2: 常態雙圖案交替編輯器 (Pattern A & Pattern B · 共 2×56 顆按鈕) -->
+    <!-- ==================================================================== -->
+    <section class="mb-7 hud-frame border border-neutral-200 bg-white p-4 sm:p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-neutral-100">
+        <div>
+          <div class="flex items-center gap-2.5">
+            <span class="w-1.5 h-4 bg-neutral-900 inline-block"></span>
+            <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-neutral-900">
+              常態雙圖案交替編輯器 (Pattern A / B · 每秒交替輪 5 次共 10 秒)
+            </h2>
+            <span id="alt-sync-badge" class="text-[11px] font-mono px-2 py-0.5 border border-emerald-200 bg-emerald-50 text-emerald-700">
+              SYNCED
+            </span>
+          </div>
+          <p class="mt-1 text-[11px] font-mono text-neutral-500">
+            點擊或按住拖曳下方七段顯示器各燈段（每組 8 顆共 56 顆按鈕）即可即時修改並在上方模擬器預覽，按「套用並同步至 ESP32」寫入伺服器。
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            id="btn-alt-swap"
+            type="button"
+            class="px-3 py-1.5 text-[11px] font-mono font-semibold border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 transition cursor-pointer"
+          >
+            互換 A ↔ B
+          </button>
+          <button
+            id="btn-alt-reset-default"
+            type="button"
+            class="px-3 py-1.5 text-[11px] font-mono font-semibold border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 transition cursor-pointer"
+          >
+            恢復預設 (A全亮/B全滅)
+          </button>
+          <button
+            id="btn-alt-save"
+            type="button"
+            class="inline-flex items-center gap-2 px-4 py-1.5 text-xs font-mono font-bold bg-neutral-900 text-white hover:bg-neutral-700 active:bg-black transition border border-neutral-900 cursor-pointer"
+          >
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            <span>套用並同步至 ESP32</span>
+          </button>
+        </div>
+      </div>
+
+      <p id="alt-feedback-msg" class="mb-4 text-xs font-mono text-neutral-500">
+        預設值：Pattern A 全亮 (56/56)、Pattern B 全滅 (0/56)。
+      </p>
+
+      <!-- Pattern A Editor Card (56 interactive segment buttons arranged as 8 seven-segment displays) -->
+      <div class="mb-5 border border-neutral-200 bg-neutral-50/40 p-3.5 sm:p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-neutral-200/80">
+          <div class="flex items-center gap-2 font-mono">
+            <span class="px-2 py-0.5 text-[11px] font-bold bg-neutral-900 text-white">PATTERN A</span>
+            <span class="text-xs font-semibold text-neutral-800">第一組亮法（預設全亮 · 1 秒）</span>
+            <span id="pattern-a-count" class="text-[11px] text-emerald-700 font-bold tabular-nums">56 / 56</span>
+          </div>
+          <div class="flex items-center gap-1.5 text-[11px] font-mono">
+            <button type="button" data-pat="A" data-act="all-on" class="pat-quick-btn px-2 py-1 border border-neutral-300 bg-white hover:bg-neutral-100 cursor-pointer">全亮</button>
+            <button type="button" data-pat="A" data-act="all-off" class="pat-quick-btn px-2 py-1 border border-neutral-300 bg-white hover:bg-neutral-100 cursor-pointer">全滅</button>
+            <button type="button" data-pat="A" data-act="invert" class="pat-quick-btn px-2 py-1 border border-neutral-300 bg-white hover:bg-neutral-100 cursor-pointer">反相</button>
+          </div>
+        </div>
+        <div id="pattern-a-grid" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 select-none"></div>
+      </div>
+
+      <!-- Pattern B Editor Card (56 interactive segment buttons arranged as 8 seven-segment displays) -->
+      <div class="border border-neutral-200 bg-neutral-50/40 p-3.5 sm:p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-neutral-200/80">
+          <div class="flex items-center gap-2 font-mono">
+            <span class="px-2 py-0.5 text-[11px] font-bold border border-neutral-900 bg-white text-neutral-900">PATTERN B</span>
+            <span class="text-xs font-semibold text-neutral-800">第二組亮法（預設全滅 · 1 秒）</span>
+            <span id="pattern-b-count" class="text-[11px] text-neutral-600 font-bold tabular-nums">00 / 56</span>
+          </div>
+          <div class="flex items-center gap-1.5 text-[11px] font-mono">
+            <button type="button" data-pat="B" data-act="all-on" class="pat-quick-btn px-2 py-1 border border-neutral-300 bg-white hover:bg-neutral-100 cursor-pointer">全亮</button>
+            <button type="button" data-pat="B" data-act="all-off" class="pat-quick-btn px-2 py-1 border border-neutral-300 bg-white hover:bg-neutral-100 cursor-pointer">全滅</button>
+            <button type="button" data-pat="B" data-act="invert" class="pat-quick-btn px-2 py-1 border border-neutral-300 bg-white hover:bg-neutral-100 cursor-pointer">反相</button>
+          </div>
+        </div>
+        <div id="pattern-b-grid" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 select-none"></div>
+      </div>
+    </section>
+
+    <!-- Live Visual Tracking HUD (8x Seven-Segment Displays for client_msg) -->
     <section class="mb-7 hud-frame border border-neutral-200 bg-white p-4 sm:p-5">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-neutral-100">
         <div class="flex items-center gap-2.5">
           <span class="w-1.5 h-4 bg-neutral-900 inline-block"></span>
           <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-neutral-800">
-            7-Segment Telemetry HUD (8 Units · A B C D E F G)
+            7-Segment Telemetry HUD (client_msg 接收狀態 · 8 Units)
           </h2>
           <span id="hud-mode-badge" class="text-[11px] font-mono px-2 py-0.5 border border-emerald-200 bg-emerald-50 text-emerald-700">
             LIVE
@@ -161,6 +351,56 @@
     </footer>
   </div>
 
+  <!-- On-Demand Admin Password Modal (shared sessionStorage token with /esp32) -->
+  <div
+    id="viewer-auth-modal"
+    class="hidden fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/80 backdrop-blur-sm px-4"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="viewer-auth-title"
+  >
+    <form
+      id="viewer-auth-form"
+      class="w-full max-w-sm border border-neutral-700 bg-neutral-950 text-neutral-100 p-6 shadow-2xl font-mono"
+    >
+      <div class="flex items-center justify-between border-b border-neutral-800 pb-3 mb-4">
+        <div class="flex items-center gap-2">
+          <span class="bg-white text-black px-1.5 py-0.5 text-[10px] font-bold">AUTH</span>
+          <h2 id="viewer-auth-title" class="text-sm font-bold tracking-wider">管理員密碼驗證</h2>
+        </div>
+        <span id="viewer-auth-env" class="text-[10px] text-neutral-400 uppercase">PROD</span>
+      </div>
+      <p class="text-xs text-neutral-400 leading-relaxed mb-4">
+        同步修改 ESP32 常態雙圖案或發送測試指令需要管理員權限（與 /esp32 控制台密碼相同）。
+      </p>
+      <input
+        id="viewer-auth-password"
+        type="password"
+        autocomplete="current-password"
+        required
+        placeholder="請輸入管理員密碼"
+        class="w-full border border-neutral-700 bg-black px-3 py-2 text-xs text-white focus:border-white focus:outline-none mb-2"
+      />
+      <p id="viewer-auth-error" class="min-h-[18px] text-[11px] text-red-400 mb-3"></p>
+      <div class="flex items-center justify-end gap-2">
+        <button
+          id="btn-viewer-auth-cancel"
+          type="button"
+          class="px-3 py-2 text-[11px] border border-neutral-700 text-neutral-300 hover:bg-neutral-900 transition cursor-pointer"
+        >
+          取消
+        </button>
+        <button
+          id="btn-viewer-auth-submit"
+          type="submit"
+          class="bg-white text-black px-4 py-2 text-xs font-bold tracking-wider hover:bg-neutral-200 transition cursor-pointer"
+        >
+          驗證並繼續
+        </button>
+      </div>
+    </form>
+  </div>
+
   <script>
     // =========================================================
     // Socket.IO Endpoint Config (Easy switch: PROD <-> LOCAL)
@@ -172,21 +412,18 @@
     };
 
     const ENV_STORAGE_KEY = '900mhz_socket_env';
+    const ADMIN_TOKEN_PREFIX = '900mhz_admin_token_';
     let currentEnv = localStorage.getItem(ENV_STORAGE_KEY) || (isLocalHost ? 'local' : 'prod');
     if (!SOCKET_ENDPOINTS[currentEnv]) currentEnv = 'prod';
 
     const MAX_HISTORY = 20;
+    const SEG_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
 
-    const DEFAULT_MATRIX = [
-      [0,0,0,0,0,0,0],
-      [0,0,0,0,0,0,0],
-      [0,0,0,0,0,0,0],
-      [0,0,0,0,0,0,0],
-      [0,0,0,0,0,0,0],
-      [0,0,0,0,0,0,0],
-      [0,0,0,0,0,0,0],
-      [0,0,0,0,0,0,0]
-    ];
+    const createZeroMatrix = () => Array.from({ length: 8 }, () => Array(7).fill(0));
+    const createAllOnMatrix = () => Array.from({ length: 8 }, () => Array(7).fill(1));
+    const cloneMatrix = (m) => m.map((row) => row.slice());
+
+    const DEFAULT_MATRIX = createZeroMatrix();
 
     const TEST_MATRIX = [
       [1,0,0,0,0,0,0],
@@ -201,13 +438,45 @@
 
     // Standard 7-segment polygons in A, B, C, D, E, F, G order (index 0..6)
     const SEG_POLYGONS = [
-      '7,5 10,2 30,2 33,5 30,8 10,8',       // 0: A (top)
-      '35,7 38,10 38,29 35,32 32,29 32,10', // 1: B (top-right)
-      '35,36 38,39 38,58 35,61 32,58 32,39',// 2: C (bottom-right)
-      '7,63 10,60 30,60 33,63 30,66 10,66', // 3: D (bottom)
-      '5,36 8,39 8,58 5,61 2,58 2,39',      // 4: E (bottom-left)
-      '5,7 8,10 8,29 5,32 2,29 2,10',       // 5: F (top-left)
-      '7,34 10,31 30,31 33,34 30,37 10,37'  // 6: G (middle)
+      '7,5 10,2 30,2 33,5 30,8 10,8',        // 0: A (top)
+      '35,7 38,10 38,29 35,32 32,29 32,10',  // 1: B (top-right)
+      '35,36 38,39 38,58 35,61 32,58 32,39', // 2: C (bottom-right)
+      '7,63 10,60 30,60 33,63 30,66 10,66',  // 3: D (bottom)
+      '5,36 8,39 8,58 5,61 2,58 2,39',       // 4: E (bottom-left)
+      '5,7 8,10 8,29 5,32 2,29 2,10',        // 5: F (top-left)
+      '7,34 10,31 30,31 33,34 30,37 10,37'   // 6: G (middle)
+    ];
+
+    // Large SVG geometry for Normal Cycle Simulator (matches esp32.html 1-to-1)
+    const SIM_SCALE = 84;
+    const SIM_DIGIT_W = 1.0 * SIM_SCALE;
+    const SIM_DIGIT_PITCH_PX = ESP32Animations.DIGIT_PITCH * SIM_SCALE;
+    const SIM_SEG_POLYGONS = [
+      '14,8 21,2 63,2 70,8 63,14 21,14',
+      '75,13 81,20 81,71 75,78 69,71 69,20',
+      '75,90 81,97 81,148 75,155 69,148 69,97',
+      '14,160 21,154 63,154 70,160 63,166 21,166',
+      '9,90 15,97 15,148 9,155 3,148 3,97',
+      '9,13 15,20 15,71 9,78 3,71 3,20',
+      '14,84 21,78 63,78 70,84 63,90 21,90'
+    ];
+
+    // ESP32 Normal Cycle timings (exact match with 01_Config.ino)
+    const NORMAL_HOLD_MS      = 10000;
+    const NORMAL_MODE1_MS     = 3400 * 3;  // 10200ms
+    const NORMAL_MODE3_MS     = 125 * 37;  // 4625ms
+    const NORMAL_ALT_HOLD_MS  = 1000;      // 每秒交替
+    const NORMAL_ALT_CYCLES   = 5;         // 輪 5 次
+    const NORMAL_ALT_TOTAL_MS = NORMAL_ALT_HOLD_MS * 2 * NORMAL_ALT_CYCLES; // 10000ms
+    const NORMAL_TOTAL_MS     =
+      NORMAL_HOLD_MS + NORMAL_MODE1_MS + NORMAL_MODE3_MS + NORMAL_HOLD_MS + NORMAL_ALT_TOTAL_MS; // 44825ms
+
+    const PHASE_STARTS = [
+      0,
+      NORMAL_HOLD_MS,
+      NORMAL_HOLD_MS + NORMAL_MODE1_MS,
+      NORMAL_HOLD_MS + NORMAL_MODE1_MS + NORMAL_MODE3_MS,
+      NORMAL_HOLD_MS + NORMAL_MODE1_MS + NORMAL_MODE3_MS + NORMAL_HOLD_MS
     ];
 
     let socket = null;
@@ -215,6 +484,25 @@
     let localSeq = 0;
     let inspectedSeq = null;
 
+    // Dual Alternating Pattern State (Default: A = All ON, B = All OFF)
+    let patternA = createAllOnMatrix();
+    let patternB = createZeroMatrix();
+    let hasUnsavedAltChanges = false;
+    let dragPaintState = { active: false, patternKey: null, targetVal: 1 };
+
+    // Simulator State
+    let simElapsedMs = 0;
+    let simPaused = false;
+    let simLastFrameMs = performance.now();
+    let simPolygonNodes = [];
+    let simMode3Active = false;
+    let simMode3PrevLit = createZeroMatrix();
+    let simMode3Pwm = createZeroMatrix();
+
+    // Pending authenticated action callback
+    let pendingAuthAction = null;
+
+    // DOM refs
     const connStatusEl = document.getElementById('conn-status');
     const connDotEl = document.getElementById('conn-dot');
     const connTextEl = document.getElementById('conn-text');
@@ -231,6 +519,61 @@
     const btnEnvProd = document.getElementById('btn-env-prod');
     const btnEnvLocal = document.getElementById('btn-env-local');
 
+    // Simulator DOM refs
+    const simDigitsLayerEl = document.getElementById('sim-digits-layer');
+    const simPhaseBadgeEl = document.getElementById('sim-phase-badge');
+    const simTimerTextEl = document.getElementById('sim-timer-text');
+    const simProgressBarEl = document.getElementById('sim-progress-bar');
+    const simStatusDetailEl = document.getElementById('sim-status-detail');
+    const btnSimToggle = document.getElementById('btn-sim-toggle');
+    const simPhaseBtns = document.querySelectorAll('.sim-phase-btn');
+
+    // Alt Pattern Editor DOM refs
+    const patternAGridEl = document.getElementById('pattern-a-grid');
+    const patternBGridEl = document.getElementById('pattern-b-grid');
+    const patternACountEl = document.getElementById('pattern-a-count');
+    const patternBCountEl = document.getElementById('pattern-b-count');
+    const altSyncBadgeEl = document.getElementById('alt-sync-badge');
+    const altFeedbackMsgEl = document.getElementById('alt-feedback-msg');
+    const btnAltSwap = document.getElementById('btn-alt-swap');
+    const btnAltResetDefault = document.getElementById('btn-alt-reset-default');
+    const btnAltSave = document.getElementById('btn-alt-save');
+
+    // Auth Modal DOM refs
+    const viewerAuthModalEl = document.getElementById('viewer-auth-modal');
+    const viewerAuthFormEl = document.getElementById('viewer-auth-form');
+    const viewerAuthEnvEl = document.getElementById('viewer-auth-env');
+    const viewerAuthPasswordEl = document.getElementById('viewer-auth-password');
+    const viewerAuthErrorEl = document.getElementById('viewer-auth-error');
+    const btnViewerAuthCancel = document.getElementById('btn-viewer-auth-cancel');
+    const btnViewerAuthSubmit = document.getElementById('btn-viewer-auth-submit');
+
+    function getAdminToken(env = currentEnv) {
+      return sessionStorage.getItem(`${ADMIN_TOKEN_PREFIX}${env}`) || '';
+    }
+
+    function setAdminToken(token, env = currentEnv) {
+      if (token) {
+        sessionStorage.setItem(`${ADMIN_TOKEN_PREFIX}${env}`, token);
+      } else {
+        sessionStorage.removeItem(`${ADMIN_TOKEN_PREFIX}${env}`);
+      }
+    }
+
+    function openAuthModal(onSuccess) {
+      pendingAuthAction = onSuccess;
+      viewerAuthEnvEl.textContent = currentEnv.toUpperCase();
+      viewerAuthErrorEl.textContent = '';
+      viewerAuthPasswordEl.value = '';
+      viewerAuthModalEl.classList.remove('hidden');
+      setTimeout(() => viewerAuthPasswordEl.focus(), 50);
+    }
+
+    function closeAuthModal() {
+      pendingAuthAction = null;
+      viewerAuthModalEl.classList.add('hidden');
+    }
+
     function formatTime(isoOrDate) {
       const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
       const hh = String(d.getHours()).padStart(2, '0');
@@ -241,8 +584,12 @@
     }
 
     function normalizeMatrix(data) {
-      if (!Array.isArray(data) || data.length === 0) return DEFAULT_MATRIX;
-      return data;
+      if (!Array.isArray(data) || data.length !== 8) return createZeroMatrix();
+      return data.map((row) =>
+        Array.isArray(row) && row.length === 7
+          ? row.map((v) => (Number(v) === 1 ? 1 : 0))
+          : Array(7).fill(0)
+      );
     }
 
     function countActiveBits(matrix) {
@@ -259,6 +606,392 @@
       return { active, total: total || 56 };
     }
 
+    // =========================================================
+    // 1. ESP32 Normal Cycle Live Simulator (60fps)
+    // =========================================================
+    function initSimCanvas() {
+      const SVG_NS = 'http://www.w3.org/2000/svg';
+      simDigitsLayerEl.innerHTML = '';
+      simPolygonNodes = [];
+
+      for (let d = 0; d < 8; d++) {
+        const xOffset = d * SIM_DIGIT_PITCH_PX;
+        const g = document.createElementNS(SVG_NS, 'g');
+        g.setAttribute('transform', `translate(${xOffset.toFixed(1)}, 0)`);
+
+        const label = document.createElementNS(SVG_NS, 'text');
+        label.setAttribute('x', String(SIM_DIGIT_W / 2));
+        label.setAttribute('y', '-8');
+        label.setAttribute('text-anchor', 'middle');
+        label.setAttribute('font-family', 'ui-monospace, SFMono-Regular, Menlo, monospace');
+        label.setAttribute('font-size', '11');
+        label.setAttribute('font-weight', '600');
+        label.setAttribute('fill', '#737373');
+        label.textContent = `D${d + 1}`;
+        g.appendChild(label);
+
+        const digitPolys = [];
+        for (let s = 0; s < 7; s++) {
+          const poly = document.createElementNS(SVG_NS, 'polygon');
+          poly.setAttribute('points', SIM_SEG_POLYGONS[s]);
+          poly.setAttribute('fill', '#27272a');
+          g.appendChild(poly);
+          digitPolys.push(poly);
+        }
+
+        simDigitsLayerEl.appendChild(g);
+        simPolygonNodes.push(digitPolys);
+      }
+    }
+
+    function resetSimMode3Random() {
+      simMode3Active = false;
+      simMode3PrevLit = createZeroMatrix();
+      simMode3Pwm = createZeroMatrix();
+    }
+
+    function updateSimPhaseTabHighlight(activePhaseIdx) {
+      simPhaseBtns.forEach((btn) => {
+        const idx = Number(btn.getAttribute('data-sim-phase'));
+        if (idx === activePhaseIdx) {
+          btn.className = 'sim-phase-btn px-3 py-2 border border-neutral-900 bg-neutral-900 text-white text-left transition cursor-pointer';
+        } else {
+          btn.className = 'sim-phase-btn px-3 py-2 border border-neutral-200 bg-neutral-50/70 text-neutral-700 hover:border-neutral-400 hover:bg-neutral-100 text-left transition cursor-pointer';
+        }
+      });
+    }
+
+    function renderSimFrame(now) {
+      const dt = Math.min(now - simLastFrameMs, 100);
+      simLastFrameMs = now;
+      if (!simPaused) {
+        simElapsedMs = (simElapsedMs + dt) % NORMAL_TOTAL_MS;
+      }
+
+      const t = simElapsedMs;
+      const p1End = PHASE_STARTS[1];
+      const p2End = PHASE_STARTS[2];
+      const p3End = PHASE_STARTS[3];
+      const p4End = PHASE_STARTS[4];
+
+      let phaseIdx = 0;
+      let pwmMatrix = createZeroMatrix(); // values: 0, 5, or 100
+      let badgeText = '';
+      let detailText = '';
+
+      if (t < p1End) {
+        phaseIdx = 0;
+        if (simMode3Active) resetSimMode3Random();
+        pwmMatrix = Array.from({ length: 8 }, () => Array(7).fill(100));
+        badgeText = '01 // 常亮 10s';
+        detailText = `PHASE 1 · 全體 56 段恆亮 100 PWM (${(t / 1000).toFixed(1)}s / 10.0s)`;
+      } else if (t < p2End) {
+        phaseIdx = 1;
+        if (simMode3Active) resetSimMode3Random();
+        const phaseT = t - p1End;
+        const lap = Math.min(3, Math.floor(phaseT / 3400) + 1);
+        const res = ESP32Animations.getModeById(1).evaluate(phaseT);
+        pwmMatrix = res.matrix.map((row) => row.map((v) => (v === 1 ? 100 : 0)));
+        badgeText = `02 // 效果 1 (${lap}/3 圈)`;
+        detailText = `PHASE 2 · 畫布貪吃蛇繞圈 第 ${lap}/3 圈 · ${res.telemetry}`;
+      } else if (t < p3End) {
+        phaseIdx = 2;
+        const phaseT = t - p2End;
+        if (!simMode3Active) {
+          resetSimMode3Random();
+          simMode3Active = true;
+        }
+        const res = ESP32Animations.getModeById(3).evaluate(phaseT);
+        pwmMatrix = createZeroMatrix();
+        for (let d = 0; d < 8; d++) {
+          for (let s = 0; s < 7; s++) {
+            const isLit = res.matrix[d][s] === 1;
+            if (isLit) {
+              if (!simMode3PrevLit[d][s]) {
+                simMode3Pwm[d][s] = Math.random() < 0.5 ? 5 : 100;
+                simMode3PrevLit[d][s] = 1;
+              }
+              pwmMatrix[d][s] = simMode3Pwm[d][s];
+            } else {
+              simMode3PrevLit[d][s] = 0;
+              simMode3Pwm[d][s] = 0;
+            }
+          }
+        }
+        badgeText = '03 // 效果 3 (隨機 5/100)';
+        detailText = `PHASE 3 · 上下方塊交錯翻轉 ×3 (亮起隨機 5 / 100 PWM) · ${res.telemetry}`;
+      } else if (t < p4End) {
+        phaseIdx = 3;
+        if (simMode3Active) resetSimMode3Random();
+        const phaseT = t - p3End;
+        pwmMatrix = Array.from({ length: 8 }, () => Array(7).fill(100));
+        badgeText = '04 // 常亮 10s';
+        detailText = `PHASE 4 · 全體 56 段恆亮 100 PWM (${(phaseT / 1000).toFixed(1)}s / 10.0s)`;
+      } else {
+        phaseIdx = 4;
+        if (simMode3Active) resetSimMode3Random();
+        const phaseT = t - p4End;
+        const slotIdx = Math.floor(phaseT / NORMAL_ALT_HOLD_MS); // 0..9
+        const showB = (slotIdx % 2) === 1;
+        const cycleNum = Math.min(NORMAL_ALT_CYCLES, Math.floor(slotIdx / 2) + 1);
+        const slotElapsed = ((phaseT % NORMAL_ALT_HOLD_MS) / 1000).toFixed(1);
+        const src = showB ? patternB : patternA;
+        pwmMatrix = src.map((row) => row.map((v) => (v === 1 ? 100 : 0)));
+        badgeText = `05 // 雙圖案 ${showB ? 'B' : 'A'} (${cycleNum}/${NORMAL_ALT_CYCLES})`;
+        detailText = `PHASE 5 · 顯示 PATTERN ${showB ? 'B' : 'A'} (${slotElapsed}s / 1.0s) · 第 ${cycleNum}/${NORMAL_ALT_CYCLES} 輪交替`;
+      }
+
+      // Paint SVG polygons (100 PWM = bright warm amber #ffe196, 5 PWM = dim amber, 0 = dark grey)
+      for (let d = 0; d < 8; d++) {
+        for (let s = 0; s < 7; s++) {
+          const pwm = pwmMatrix[d][s];
+          const poly = simPolygonNodes[d][s];
+          if (pwm >= 100) {
+            poly.setAttribute('fill', '#ffe196');
+            poly.setAttribute('fill-opacity', '1');
+          } else if (pwm > 0) {
+            poly.setAttribute('fill', '#ffe196');
+            poly.setAttribute('fill-opacity', '0.24');
+          } else {
+            poly.setAttribute('fill', '#27272a');
+            poly.setAttribute('fill-opacity', '1');
+          }
+        }
+      }
+
+      simPhaseBadgeEl.textContent = badgeText;
+      simTimerTextEl.textContent = `${(t / 1000).toFixed(1)}s / ${(NORMAL_TOTAL_MS / 1000).toFixed(1)}s`;
+      simProgressBarEl.style.width = `${((t / NORMAL_TOTAL_MS) * 100).toFixed(2)}%`;
+      simStatusDetailEl.textContent = detailText;
+      updateSimPhaseTabHighlight(phaseIdx);
+
+      requestAnimationFrame(renderSimFrame);
+    }
+
+    // =========================================================
+    // 2. Dual 8x7 Interactive Seven-Segment Pattern Editor (A & B)
+    // =========================================================
+    function setAltSyncStatus(synced, message = null) {
+      hasUnsavedAltChanges = !synced;
+      if (synced) {
+        altSyncBadgeEl.textContent = 'SYNCED';
+        altSyncBadgeEl.className = 'text-[11px] font-mono px-2 py-0.5 border border-emerald-200 bg-emerald-50 text-emerald-700';
+      } else {
+        altSyncBadgeEl.textContent = 'MODIFIED · 未套用';
+        altSyncBadgeEl.className = 'text-[11px] font-mono px-2 py-0.5 border border-amber-300 bg-amber-50 text-amber-700 font-semibold';
+      }
+      if (message !== null) {
+        altFeedbackMsgEl.textContent = message;
+      }
+    }
+
+    function getPatternRef(patternKey) {
+      return patternKey === 'A' ? patternA : patternB;
+    }
+
+    function setPatternSegment(patternKey, digitIdx, segIdx, value) {
+      const target = getPatternRef(patternKey);
+      if (target[digitIdx][segIdx] === value) return;
+      target[digitIdx][segIdx] = value;
+
+      const poly = document.querySelector(
+        `polygon[data-pat="${patternKey}"][data-d="${digitIdx}"][data-s="${segIdx}"]`
+      );
+      if (poly) {
+        poly.setAttribute('fill', value === 1 ? '#059669' : '#e5e7eb');
+        poly.setAttribute('aria-pressed', value === 1 ? 'true' : 'false');
+      }
+      updatePatternCounts();
+      setAltSyncStatus(false, '已修改圖案（上方模擬器即時更新預覽），按下「套用並同步至 ESP32」即可寫入。');
+    }
+
+    function updatePatternCounts() {
+      const cA = countActiveBits(patternA);
+      const cB = countActiveBits(patternB);
+      patternACountEl.textContent = `${String(cA.active).padStart(2, '0')} / ${cA.total}`;
+      patternBCountEl.textContent = `${String(cB.active).padStart(2, '0')} / ${cB.total}`;
+    }
+
+    function renderPatternEditor(patternKey, containerEl) {
+      const matrix = getPatternRef(patternKey);
+      containerEl.innerHTML = matrix.map((digitBits, d) => {
+        const polygons = SEG_POLYGONS.map((pts, s) => {
+          const isOn = digitBits[s] === 1;
+          const fill = isOn ? '#059669' : '#e5e7eb';
+          return `
+            <polygon
+              class="seg-btn"
+              data-pat="${patternKey}"
+              data-d="${d}"
+              data-s="${s}"
+              points="${pts}"
+              fill="${fill}"
+              role="button"
+              tabindex="0"
+              aria-label="Pattern ${patternKey} D${d + 1} Segment ${SEG_LABELS[s]}"
+              aria-pressed="${isOn ? 'true' : 'false'}"
+            >
+              <title>Pattern ${patternKey} · D${d + 1}-${SEG_LABELS[s]}</title>
+            </polygon>
+          `;
+        }).join('');
+
+        return `
+          <div class="border border-neutral-200 bg-white px-2 py-2.5 flex flex-col items-center">
+            <div class="w-full flex items-center justify-between text-[10px] font-mono text-neutral-400 mb-2 pb-1 border-b border-neutral-100">
+              <span class="font-bold text-neutral-700">D${d + 1}</span>
+              <div class="flex items-center gap-1">
+                <button
+                  type="button"
+                  data-pat="${patternKey}"
+                  data-digit="${d}"
+                  data-dact="on"
+                  class="digit-quick-btn px-1 border border-neutral-200 text-[9px] text-neutral-500 hover:bg-neutral-900 hover:text-white cursor-pointer"
+                  title="D${d + 1} 全亮"
+                >全</button>
+                <button
+                  type="button"
+                  data-pat="${patternKey}"
+                  data-digit="${d}"
+                  data-dact="off"
+                  class="digit-quick-btn px-1 border border-neutral-200 text-[9px] text-neutral-500 hover:bg-neutral-900 hover:text-white cursor-pointer"
+                  title="D${d + 1} 全滅"
+                >清</button>
+              </div>
+            </div>
+            <svg viewBox="0 0 40 68" class="w-12 h-[82px] touch-none">
+              ${polygons}
+            </svg>
+          </div>
+        `;
+      }).join('');
+
+      // Pointer click + drag-paint support
+      containerEl.querySelectorAll('polygon.seg-btn').forEach((poly) => {
+        const d = Number(poly.getAttribute('data-d'));
+        const s = Number(poly.getAttribute('data-s'));
+
+        poly.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          const cur = getPatternRef(patternKey)[d][s];
+          const nextVal = cur === 1 ? 0 : 1;
+          dragPaintState = { active: true, patternKey, targetVal: nextVal };
+          setPatternSegment(patternKey, d, s, nextVal);
+        });
+
+        poly.addEventListener('pointerenter', () => {
+          if (dragPaintState.active && dragPaintState.patternKey === patternKey) {
+            setPatternSegment(patternKey, d, s, dragPaintState.targetVal);
+          }
+        });
+
+        poly.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            const cur = getPatternRef(patternKey)[d][s];
+            setPatternSegment(patternKey, d, s, cur === 1 ? 0 : 1);
+          }
+        });
+      });
+
+      // Per-digit quick All-ON / All-OFF buttons
+      containerEl.querySelectorAll('button.digit-quick-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const d = Number(btn.getAttribute('data-digit'));
+          const val = btn.getAttribute('data-dact') === 'on' ? 1 : 0;
+          for (let s = 0; s < 7; s++) {
+            setPatternSegment(patternKey, d, s, val);
+          }
+        });
+      });
+    }
+
+    function renderBothPatternEditors() {
+      renderPatternEditor('A', patternAGridEl);
+      renderPatternEditor('B', patternBGridEl);
+      updatePatternCounts();
+    }
+
+    window.addEventListener('pointerup', () => {
+      dragPaintState.active = false;
+    });
+
+    document.querySelectorAll('.pat-quick-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pat = btn.getAttribute('data-pat');
+        const act = btn.getAttribute('data-act');
+        const target = getPatternRef(pat);
+        for (let d = 0; d < 8; d++) {
+          for (let s = 0; s < 7; s++) {
+            if (act === 'all-on') target[d][s] = 1;
+            else if (act === 'all-off') target[d][s] = 0;
+            else if (act === 'invert') target[d][s] = target[d][s] === 1 ? 0 : 1;
+          }
+        }
+        renderBothPatternEditors();
+        setAltSyncStatus(false, `已快速更新 Pattern ${pat}，按下「套用並同步至 ESP32」即可寫入。`);
+      });
+    });
+
+    btnAltSwap.addEventListener('click', () => {
+      const tmp = cloneMatrix(patternA);
+      patternA = cloneMatrix(patternB);
+      patternB = tmp;
+      renderBothPatternEditors();
+      setAltSyncStatus(false, '已互換 Pattern A 與 Pattern B，按下「套用並同步至 ESP32」即可寫入。');
+    });
+
+    btnAltResetDefault.addEventListener('click', () => {
+      patternA = createAllOnMatrix();
+      patternB = createZeroMatrix();
+      renderBothPatternEditors();
+      setAltSyncStatus(false, '已恢復預設值（Pattern A 全亮 / Pattern B 全滅），按下「套用並同步至 ESP32」即可寫入。');
+    });
+
+    async function saveAltPatternsToServer() {
+      const endpoint = SOCKET_ENDPOINTS[currentEnv];
+      const token = getAdminToken();
+      btnAltSave.disabled = true;
+
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+
+        const res = await fetch(`${endpoint}/api/normal-patterns`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ patternA, patternB })
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (res.status === 401) {
+          setAdminToken('');
+          openAuthModal(() => saveAltPatternsToServer());
+          return;
+        }
+        if (!res.ok || !data.ok) {
+          altFeedbackMsgEl.textContent = `同步失敗：${data.error || res.statusText}`;
+          altFeedbackMsgEl.className = 'mb-4 text-xs font-mono text-red-600 font-semibold';
+          return;
+        }
+
+        altFeedbackMsgEl.className = 'mb-4 text-xs font-mono text-emerald-700 font-semibold';
+        setAltSyncStatus(true, `[${formatTime(new Date())}] 已成功儲存並廣播 esp32-alt-patterns 至所有 ESP32！`);
+      } catch {
+        altFeedbackMsgEl.textContent = '無法連線至伺服器，請確認端點是否正常運作。';
+        altFeedbackMsgEl.className = 'mb-4 text-xs font-mono text-red-600 font-semibold';
+      } finally {
+        btnAltSave.disabled = false;
+      }
+    }
+
+    btnAltSave.addEventListener('click', () => {
+      saveAltPatternsToServer();
+    });
+
+    // =========================================================
+    // 3. Existing Live client_msg HUD & 20-Record History Table
+    // =========================================================
     function renderSevenSegSVG(bits, sizeClass) {
       const safeBits = Array.isArray(bits) ? bits : [0,0,0,0,0,0,0];
       const polygons = SEG_POLYGONS.map((pts, idx) => {
@@ -457,8 +1190,10 @@
       renderHistoryTable(false);
 
       const targetUrl = SOCKET_ENDPOINTS[env];
+      const adminToken = getAdminToken(env);
       socket = io(targetUrl, {
-        transports: ['websocket', 'polling']
+        transports: ['websocket', 'polling'],
+        auth: adminToken ? { adminToken } : {}
       });
 
       socket.on('connect', () => {
@@ -473,11 +1208,29 @@
         setConnectionState('offline');
       });
 
+      socket.on('auth_error', () => {
+        setAdminToken('');
+        openAuthModal(() => {
+          connectSocket(currentEnv);
+        });
+      });
+
       socket.on('history_init', (serverHistory) => {
         if (Array.isArray(serverHistory) && serverHistory.length > 0) {
           records = serverHistory.slice(0, MAX_HISTORY);
           localSeq = records[0].seq || records.length;
           renderHistoryTable(false);
+        }
+      });
+
+      // Receive synced Pattern A & Pattern B from Server (on connect or when updated)
+      socket.on('esp32-alt-patterns', (payload) => {
+        if (Array.isArray(payload) && payload.length === 2) {
+          patternA = normalizeMatrix(payload[0]);
+          patternB = normalizeMatrix(payload[1]);
+          renderBothPatternEditors();
+          altFeedbackMsgEl.className = 'mb-4 text-xs font-mono text-neutral-500';
+          setAltSyncStatus(true, `[${formatTime(new Date())}] 已從伺服器載入最新的常態雙圖案設定。`);
         }
       });
 
@@ -502,6 +1255,58 @@
       });
     }
 
+    // Auth Modal Submit
+    viewerAuthFormEl.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const password = viewerAuthPasswordEl.value;
+      if (!password) return;
+
+      btnViewerAuthSubmit.disabled = true;
+      btnViewerAuthSubmit.textContent = '驗證中...';
+      viewerAuthErrorEl.textContent = '';
+
+      try {
+        const res = await fetch(`${SOCKET_ENDPOINTS[currentEnv]}/api/admin/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.token) {
+          viewerAuthErrorEl.textContent = data.error || '驗證失敗，請確認密碼';
+          return;
+        }
+        setAdminToken(data.token);
+        const cb = pendingAuthAction;
+        closeAuthModal();
+        connectSocket(currentEnv);
+        if (typeof cb === 'function') cb();
+      } catch {
+        viewerAuthErrorEl.textContent = '無法連線至伺服器';
+      } finally {
+        btnViewerAuthSubmit.disabled = false;
+        btnViewerAuthSubmit.textContent = '驗證並繼續';
+      }
+    });
+
+    btnViewerAuthCancel.addEventListener('click', closeAuthModal);
+
+    // Simulator Controls
+    btnSimToggle.addEventListener('click', () => {
+      simPaused = !simPaused;
+      simLastFrameMs = performance.now();
+      btnSimToggle.textContent = simPaused ? '繼續模擬' : '暫停模擬';
+    });
+
+    simPhaseBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const phaseIdx = Number(btn.getAttribute('data-sim-phase'));
+        simElapsedMs = PHASE_STARTS[phaseIdx] || 0;
+        simLastFrameMs = performance.now();
+        resetSimMode3Random();
+      });
+    });
+
     btnReturnLive.addEventListener('click', () => {
       inspectedSeq = null;
       renderHistoryTable(false);
@@ -516,13 +1321,23 @@
     });
 
     btnSendTest.addEventListener('click', () => {
-      if (socket) {
-        socket.emit('client_msg', TEST_MATRIX);
+      if (!socket) return;
+      if (!getAdminToken()) {
+        openAuthModal(() => {
+          setTimeout(() => {
+            if (socket) socket.emit('client_msg', TEST_MATRIX);
+          }, 400);
+        });
+        return;
       }
+      socket.emit('client_msg', TEST_MATRIX);
     });
 
-    // Initial connection
+    // Init
+    initSimCanvas();
+    renderBothPatternEditors();
     connectSocket(currentEnv);
+    requestAnimationFrame(renderSimFrame);
   </script>
 </body>
 </html>

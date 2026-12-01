@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const fs = require('fs');
 const express = require('express');
 const http = require('http');
 const path = require('path');
@@ -123,6 +124,45 @@ let seqCounter = 0;
 const history = [];
 let currentEsp32State = null; // Format: [mode (0..3), value (8x7 matrix), speed (0..255)]
 
+const ALT_PATTERNS_FILE = path.join(__dirname, 'alt-patterns.json');
+const createAllOnMatrix = () => Array.from({ length: 8 }, () => Array(7).fill(1));
+const createZeroMatrix = () => Array.from({ length: 8 }, () => Array(7).fill(0));
+
+let normalAltPatterns = {
+  patternA: createAllOnMatrix(), // 預設 A：全亮
+  patternB: createZeroMatrix(),  // 預設 B：全滅
+  updatedAt: new Date().toISOString()
+};
+
+function loadPersistedAltPatterns() {
+  try {
+    if (!fs.existsSync(ALT_PATTERNS_FILE)) return;
+    const parsed = JSON.parse(fs.readFileSync(ALT_PATTERNS_FILE, 'utf8'));
+    const pA = normalizeMatrix(parsed?.patternA);
+    const pB = normalizeMatrix(parsed?.patternB);
+    if (pA && pB) {
+      normalAltPatterns = {
+        patternA: pA,
+        patternB: pB,
+        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString()
+      };
+      console.log('[AltPatterns] Loaded saved Pattern A & Pattern B from disk.');
+    }
+  } catch (err) {
+    console.warn('[AltPatterns] Could not load persisted patterns, using defaults:', err.message);
+  }
+}
+
+function savePersistedAltPatterns() {
+  try {
+    fs.writeFileSync(ALT_PATTERNS_FILE, JSON.stringify(normalAltPatterns, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('[AltPatterns] Could not persist patterns to disk (kept in memory):', err.message);
+  }
+}
+
+loadPersistedAltPatterns();
+
 function dispatchAudienceMatrix(matrix, sourceLabel) {
   const timestamp = new Date().toISOString();
   seqCounter += 1;
@@ -223,6 +263,53 @@ app.get('/api/admin/verify', (req, res) => {
 });
 
 // ============================================================================
+// Normal Cycle Alternating Patterns API (Pattern A & Pattern B, 8x7 each)
+// ============================================================================
+app.get('/api/normal-patterns', (req, res) => {
+  res.json({
+    ok: true,
+    patternA: normalAltPatterns.patternA,
+    patternB: normalAltPatterns.patternB,
+    updatedAt: normalAltPatterns.updatedAt,
+    requiresAuth: Boolean(ADMIN_PASSWORD)
+  });
+});
+
+app.post('/api/normal-patterns', (req, res) => {
+  if (ADMIN_PASSWORD) {
+    const token = extractBearerToken(req);
+    if (!verifyAdminToken(token)) {
+      res.status(401).json({ ok: false, error: '請先輸入管理員密碼解鎖後再套用設定' });
+      return;
+    }
+  }
+
+  const patternA = normalizeMatrix(req.body?.patternA);
+  const patternB = normalizeMatrix(req.body?.patternB);
+  if (!patternA || !patternB) {
+    res.status(400).json({ ok: false, error: 'Invalid patternA or patternB (expected 8x7 0/1 arrays)' });
+    return;
+  }
+
+  normalAltPatterns = {
+    patternA,
+    patternB,
+    updatedAt: new Date().toISOString()
+  };
+  savePersistedAltPatterns();
+
+  console.log(`[esp32-alt-patterns] Updated Pattern A & B (${normalAltPatterns.updatedAt}) -> broadcasting to ESP32 & Viewers`);
+  io.emit('esp32-alt-patterns', [normalAltPatterns.patternA, normalAltPatterns.patternB]);
+
+  res.json({
+    ok: true,
+    patternA: normalAltPatterns.patternA,
+    patternB: normalAltPatterns.patternB,
+    updatedAt: normalAltPatterns.updatedAt
+  });
+});
+
+// ============================================================================
 // Internal API: Exclusively called by Vercel Next.js POST /api/send
 // ============================================================================
 app.post('/internal/client-msg', (req, res) => {
@@ -256,6 +343,7 @@ io.on('connection', (socket) => {
   console.log(`[Socket.IO] Client connected: ${socket.id} (${isAdmin ? 'ADMIN' : 'READ-ONLY'})`);
 
   socket.emit('history_init', history);
+  socket.emit('esp32-alt-patterns', [normalAltPatterns.patternA, normalAltPatterns.patternB]);
 
   if (currentEsp32State !== null) {
     socket.emit('esp32_state_init', currentEsp32State);
