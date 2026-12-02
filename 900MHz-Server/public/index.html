@@ -300,6 +300,42 @@
 
       <!-- 8 Seven-Segment Display Modules -->
       <div id="live-seg-grid" class="grid grid-cols-4 sm:grid-cols-8 gap-2.5"></div>
+
+      <!-- ESP32 Incoming Message Hold Duration Control (10 ~ 60 seconds, default 25s) -->
+      <div class="mt-4 pt-3.5 border-t border-neutral-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="font-mono">
+          <div class="flex items-center gap-2 text-xs font-semibold text-neutral-900">
+            <span class="px-1.5 py-0.5 text-[10px] bg-neutral-900 text-white">HOLD (n)</span>
+            <span>觀眾訊息於 ESP32 維持恆亮秒數</span>
+            <span id="hold-current-badge" class="text-[11px] text-emerald-700 font-bold tabular-nums">目前：25 秒</span>
+          </div>
+          <p id="hold-feedback-msg" class="mt-1 text-[11px] text-neutral-500">
+            限制範圍 10～60 秒整數（預設 25 秒），送出 client_msg 轉發 esp32-msg 時會一併帶給 ESP32。
+          </p>
+        </div>
+
+        <form id="hold-seconds-form" class="flex items-center gap-2 shrink-0 font-mono">
+          <label for="input-hold-seconds" class="text-[11px] text-neutral-500">秒數</label>
+          <input
+            id="input-hold-seconds"
+            type="number"
+            min="10"
+            max="60"
+            step="1"
+            value="25"
+            required
+            class="w-20 border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-bold text-center tabular-nums text-neutral-900 focus:border-neutral-900 focus:outline-none"
+          />
+          <span class="text-[11px] text-neutral-500">秒</span>
+          <button
+            id="btn-save-hold-seconds"
+            type="submit"
+            class="px-3.5 py-1.5 text-xs font-bold bg-neutral-900 text-white hover:bg-neutral-700 active:bg-black transition border border-neutral-900 cursor-pointer"
+          >
+            套用秒數
+          </button>
+        </form>
+      </div>
     </section>
 
     <!-- Controls Bar above the 20-Record History Table -->
@@ -538,6 +574,13 @@
     const btnAltSwap = document.getElementById('btn-alt-swap');
     const btnAltResetDefault = document.getElementById('btn-alt-reset-default');
     const btnAltSave = document.getElementById('btn-alt-save');
+
+    // Hold Seconds DOM refs
+    const holdSecondsFormEl = document.getElementById('hold-seconds-form');
+    const inputHoldSecondsEl = document.getElementById('input-hold-seconds');
+    const holdCurrentBadgeEl = document.getElementById('hold-current-badge');
+    const holdFeedbackMsgEl = document.getElementById('hold-feedback-msg');
+    const btnSaveHoldSecondsEl = document.getElementById('btn-save-hold-seconds');
 
     // Auth Modal DOM refs
     const viewerAuthModalEl = document.getElementById('viewer-auth-modal');
@@ -989,6 +1032,75 @@
       saveAltPatternsToServer();
     });
 
+    function syncHoldSecondsUI(sec, feedbackText = null, isError = false) {
+      const clamped = Math.max(10, Math.min(60, Math.round(Number(sec) || 25)));
+      inputHoldSecondsEl.value = String(clamped);
+      holdCurrentBadgeEl.textContent = `目前：${clamped} 秒`;
+      if (feedbackText !== null) {
+        holdFeedbackMsgEl.textContent = feedbackText;
+        holdFeedbackMsgEl.className = isError
+          ? 'mt-1 text-[11px] text-red-600 font-semibold'
+          : 'mt-1 text-[11px] text-emerald-700 font-semibold';
+      }
+    }
+
+    async function saveHoldSecondsToServer(secValue) {
+      const endpoint = SOCKET_ENDPOINTS[currentEnv];
+      const token = getAdminToken();
+      btnSaveHoldSecondsEl.disabled = true;
+
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+
+        const res = await fetch(`${endpoint}/api/message-hold`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ holdSeconds: secValue })
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (res.status === 401) {
+          setAdminToken('');
+          openAuthModal(() => saveHoldSecondsToServer(secValue));
+          return;
+        }
+        if (!res.ok || !data.ok) {
+          syncHoldSecondsUI(
+            inputHoldSecondsEl.value,
+            `設定失敗：${data.error || res.statusText}`,
+            true
+          );
+          return;
+        }
+
+        syncHoldSecondsUI(
+          data.holdSeconds,
+          `[${formatTime(new Date())}] 已套用恆亮秒數為 ${data.holdSeconds} 秒（下次訊息送出立即生效）。`,
+          false
+        );
+      } catch {
+        syncHoldSecondsUI(
+          inputHoldSecondsEl.value,
+          '無法連線至伺服器，請確認端點是否正常運作。',
+          true
+        );
+      } finally {
+        btnSaveHoldSecondsEl.disabled = false;
+      }
+    }
+
+    holdSecondsFormEl.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const raw = Number(inputHoldSecondsEl.value);
+      if (!Number.isInteger(raw) || raw < 10 || raw > 60) {
+        holdFeedbackMsgEl.textContent = '請輸入 10 至 60 之間的整數秒數。';
+        holdFeedbackMsgEl.className = 'mt-1 text-[11px] text-red-600 font-semibold';
+        return;
+      }
+      saveHoldSecondsToServer(raw);
+    });
+
     // =========================================================
     // 3. Existing Live client_msg HUD & 20-Record History Table
     // =========================================================
@@ -1231,6 +1343,13 @@
           renderBothPatternEditors();
           altFeedbackMsgEl.className = 'mb-4 text-xs font-mono text-neutral-500';
           setAltSyncStatus(true, `[${formatTime(new Date())}] 已從伺服器載入最新的常態雙圖案設定。`);
+        }
+      });
+
+      // Receive synced message hold duration (n seconds, 10~60, default 25)
+      socket.on('message_hold_update', (payload) => {
+        if (payload && Number.isInteger(Number(payload.holdSeconds))) {
+          syncHoldSecondsUI(payload.holdSeconds);
         }
       });
 

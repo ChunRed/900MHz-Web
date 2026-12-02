@@ -16,7 +16,9 @@ const io = new Server(server, {
 
 const PORT = process.env.PORT || 3000;
 const MAX_HISTORY = 20;
-const DEFAULT_CLIENT_MSG_SPEED = 100;
+const MIN_HOLD_SECONDS = 10;
+const MAX_HOLD_SECONDS = 60;
+const DEFAULT_HOLD_SECONDS = 25;
 
 // ============================================================================
 // Security Config (Set these in AWS Elastic Beanstalk Environment Properties!)
@@ -120,9 +122,18 @@ function isMatrixEmpty(matrix) {
   return matrix.every((row) => row.every((v) => v === 0));
 }
 
+function parseHoldSeconds(raw) {
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < MIN_HOLD_SECONDS || num > MAX_HOLD_SECONDS) {
+    return null;
+  }
+  return num;
+}
+
 let seqCounter = 0;
 const history = [];
-let currentEsp32State = null; // Format: [mode (0..3), value (8x7 matrix), speed (0..255)]
+let currentEsp32State = null; // Format: [mode (0..3), value (8x7 matrix), holdSeconds / speed]
+let messageHoldSeconds = DEFAULT_HOLD_SECONDS;
 
 const ALT_PATTERNS_FILE = path.join(__dirname, 'alt-patterns.json');
 const createAllOnMatrix = () => Array.from({ length: 8 }, () => Array(7).fill(1));
@@ -148,6 +159,11 @@ function loadPersistedAltPatterns() {
       };
       console.log('[AltPatterns] Loaded saved Pattern A & Pattern B from disk.');
     }
+    const savedHold = parseHoldSeconds(parsed?.messageHoldSeconds);
+    if (savedHold !== null) {
+      messageHoldSeconds = savedHold;
+      console.log(`[HoldConfig] Loaded saved messageHoldSeconds=${messageHoldSeconds}s from disk.`);
+    }
   } catch (err) {
     console.warn('[AltPatterns] Could not load persisted patterns, using defaults:', err.message);
   }
@@ -155,7 +171,11 @@ function loadPersistedAltPatterns() {
 
 function savePersistedAltPatterns() {
   try {
-    fs.writeFileSync(ALT_PATTERNS_FILE, JSON.stringify(normalAltPatterns, null, 2), 'utf8');
+    fs.writeFileSync(
+      ALT_PATTERNS_FILE,
+      JSON.stringify({ ...normalAltPatterns, messageHoldSeconds }, null, 2),
+      'utf8'
+    );
   } catch (err) {
     console.warn('[AltPatterns] Could not persist patterns to disk (kept in memory):', err.message);
   }
@@ -184,10 +204,10 @@ function dispatchAudienceMatrix(matrix, sourceLabel) {
   // 1. Broadcast original 8x7 matrix to read-only viewers & other phones
   io.emit('client_msg', record.data);
 
-  // 2. Transform into [mode=0, 8x7 matrix, speed=100] and emit on 'esp32-msg' for ESP32
-  const esp32Payload = [0, record.data, DEFAULT_CLIENT_MSG_SPEED];
+  // 2. Transform into [mode=0, 8x7 matrix, holdSeconds (10..60)] and emit on 'esp32-msg' for ESP32
+  const esp32Payload = [0, record.data, messageHoldSeconds];
   currentEsp32State = esp32Payload;
-  console.log(`[esp32-msg] (from client_msg #${seqCounter}) mode=0, speed=${DEFAULT_CLIENT_MSG_SPEED}`);
+  console.log(`[esp32-msg] (from client_msg #${seqCounter}) mode=0, holdSeconds=${messageHoldSeconds}s`);
   io.emit('esp32-msg', esp32Payload);
 
   return record;
@@ -310,6 +330,49 @@ app.post('/api/normal-patterns', (req, res) => {
 });
 
 // ============================================================================
+// Message Hold Duration API (n seconds: integer 10 ~ 60, default 25)
+// ============================================================================
+app.get('/api/message-hold', (req, res) => {
+  res.json({
+    ok: true,
+    holdSeconds: messageHoldSeconds,
+    min: MIN_HOLD_SECONDS,
+    max: MAX_HOLD_SECONDS,
+    requiresAuth: Boolean(ADMIN_PASSWORD)
+  });
+});
+
+app.post('/api/message-hold', (req, res) => {
+  if (ADMIN_PASSWORD) {
+    const token = extractBearerToken(req);
+    if (!verifyAdminToken(token)) {
+      res.status(401).json({ ok: false, error: '請先輸入管理員密碼解鎖後再修改秒數' });
+      return;
+    }
+  }
+
+  const parsed = parseHoldSeconds(req.body?.holdSeconds);
+  if (parsed === null) {
+    res.status(400).json({
+      ok: false,
+      error: `恆亮秒數必須為 ${MIN_HOLD_SECONDS} 至 ${MAX_HOLD_SECONDS} 之間的整數`
+    });
+    return;
+  }
+
+  messageHoldSeconds = parsed;
+  savePersistedAltPatterns();
+
+  console.log(`[HoldConfig] Updated messageHoldSeconds=${messageHoldSeconds}s`);
+  io.emit('message_hold_update', { holdSeconds: messageHoldSeconds });
+
+  res.json({
+    ok: true,
+    holdSeconds: messageHoldSeconds
+  });
+});
+
+// ============================================================================
 // Internal API: Exclusively called by Vercel Next.js POST /api/send
 // ============================================================================
 app.post('/internal/client-msg', (req, res) => {
@@ -344,6 +407,7 @@ io.on('connection', (socket) => {
 
   socket.emit('history_init', history);
   socket.emit('esp32-alt-patterns', [normalAltPatterns.patternA, normalAltPatterns.patternB]);
+  socket.emit('message_hold_update', { holdSeconds: messageHoldSeconds });
 
   if (currentEsp32State !== null) {
     socket.emit('esp32_state_init', currentEsp32State);
