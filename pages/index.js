@@ -47,6 +47,7 @@ const SEND_ENTER_MS = 2850;
 const SEND_EXIT_MS = 1150;
 const SEND_COOLDOWN_MS = 15000;
 const DUPLICATE_BLOCK_MS = 60000;
+const TURNSTILE_AUTO_HIDE_MS = 1000;
 const LAST_SEND_AT_KEY = "900mhz_last_send_at";
 const LAST_SEND_RECORD_KEY = "900mhz_last_send_record";
 const SOCKET_URL =
@@ -91,9 +92,12 @@ export default function Home() {
   const turnstileWidgetIdRef = useRef(null);
   const turnstileTokenRef = useRef("");
   const turnstilePendingRef = useRef(null);
+  const turnstileHideTimerRef = useRef(null);
 
   // 裝置檢測：null=尚未檢測、true=手機載體、false=非手機載體（顯示提示並鎖定）
   const [isMobileDevice, setIsMobileDevice] = useState(null);
+  // Cloudflare Turnstile 驗證結果（成功／失敗）後 1 秒自動隱藏 UI，需要互動驗證時自動復原顯示
+  const [isTurnstileHidden, setIsTurnstileHidden] = useState(false);
   // 監聽 socket.io client_msg 收到的其他使用者新訊息
   const [incomingMessage, setIncomingMessage] = useState({
     matrix: null,
@@ -209,6 +213,21 @@ export default function Home() {
     sendRafRef.current = requestAnimationFrame(step);
   };
 
+  const clearTurnstileHideTimer = useCallback(() => {
+    if (turnstileHideTimerRef.current) {
+      clearTimeout(turnstileHideTimerRef.current);
+      turnstileHideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleTurnstileAutoHide = useCallback(() => {
+    clearTurnstileHideTimer();
+    turnstileHideTimerRef.current = setTimeout(() => {
+      setIsTurnstileHidden(true);
+      turnstileHideTimerRef.current = null;
+    }, TURNSTILE_AUTO_HIDE_MS);
+  }, [clearTurnstileHideTimer]);
+
   // 初始化 Cloudflare Turnstile 隱形人機驗證元件（採官方推薦 execution: "render" 背景預先取票，避免 reset+execute 同時呼叫觸發 600010）
   const initTurnstileWidget = useCallback(() => {
     if (
@@ -229,8 +248,13 @@ export default function Home() {
         execution: "render",
         retry: "auto",
         "refresh-expired": "auto",
+        "before-interactive-callback": () => {
+          clearTurnstileHideTimer();
+          setIsTurnstileHidden(false);
+        },
         callback: (token) => {
           turnstileTokenRef.current = token;
+          scheduleTurnstileAutoHide();
           const pending = turnstilePendingRef.current;
           if (pending) {
             clearTimeout(pending.timer);
@@ -242,6 +266,7 @@ export default function Home() {
         "error-callback": (errorCode) => {
           console.warn("[Turnstile] error-callback:", errorCode);
           turnstileTokenRef.current = "";
+          scheduleTurnstileAutoHide();
           const pending = turnstilePendingRef.current;
           if (pending) {
             clearTimeout(pending.timer);
@@ -253,12 +278,22 @@ export default function Home() {
           // 回傳 true 允許 Turnstile 自動重試瞬時錯誤
           return true;
         },
+        "timeout-callback": () => {
+          turnstileTokenRef.current = "";
+          scheduleTurnstileAutoHide();
+          const pending = turnstilePendingRef.current;
+          if (pending) {
+            clearTimeout(pending.timer);
+            turnstilePendingRef.current = null;
+            pending.reject(new Error("安全驗證逾時，請再試一次"));
+          }
+        },
         "expired-callback": () => {
           turnstileTokenRef.current = "";
         },
       }
     );
-  }, []);
+  }, [clearTurnstileHideTimer, scheduleTurnstileAutoHide]);
 
   const resetTurnstileWidget = useCallback(() => {
     turnstileTokenRef.current = "";
@@ -301,20 +336,24 @@ export default function Home() {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         turnstilePendingRef.current = null;
+        scheduleTurnstileAutoHide();
         reject(new Error("安全驗證逾時，請再試一次"));
       }, 10000);
 
       turnstilePendingRef.current = { resolve, reject, timer };
       try {
         // 僅在目前尚無可用 Token 時觸發一次 reset，由 execution: "render" 自動取得新 Token
+        clearTurnstileHideTimer();
+        setIsTurnstileHidden(false);
         window.turnstile.reset(widgetId);
       } catch {
         clearTimeout(timer);
         turnstilePendingRef.current = null;
+        scheduleTurnstileAutoHide();
         reject(new Error("安全驗證啟動失敗，請重新整理頁面"));
       }
     });
-  }, [initTurnstileWidget]);
+  }, [clearTurnstileHideTimer, initTurnstileWidget, scheduleTurnstileAutoHide]);
 
   useEffect(() => {
     if (isMobileDevice === true && TURNSTILE_SITE_KEY) {
@@ -541,6 +580,12 @@ export default function Home() {
       }
       if (sendRafRef.current) {
         cancelAnimationFrame(sendRafRef.current);
+      }
+      if (turnstileHideTimerRef.current) {
+        clearTimeout(turnstileHideTimerRef.current);
+      }
+      if (turnstilePendingRef.current?.timer) {
+        clearTimeout(turnstilePendingRef.current.timer);
       }
     };
   }, []);
@@ -876,7 +921,7 @@ export default function Home() {
           onSend={handleClickSend}
         />
 
-        {/* Cloudflare Turnstile 隱形人機驗證掛載容器 */}
+        {/* Cloudflare Turnstile 人機驗證掛載容器（置於標題下方非按鈕區，成功或失敗 1 秒後自動淡出隱藏） */}
         {TURNSTILE_SITE_KEY && (
           <>
             <Script
@@ -885,9 +930,15 @@ export default function Home() {
               onLoad={initTurnstileWidget}
             />
             <div
-              ref={turnstileContainerRef}
-              className="fixed bottom-0 left-0 z-50"
-            />
+              aria-hidden={isTurnstileHidden}
+              className={`fixed top-[calc(env(safe-area-inset-top,0px)+4.5rem)] left-1/2 z-[60] max-w-[calc(100vw-1rem)] -translate-x-1/2 transition-[opacity,translate,transform,visibility] duration-300 ease-out ${
+                isTurnstileHidden
+                  ? "invisible pointer-events-none -translate-y-2 opacity-0 [&_iframe]:pointer-events-none"
+                  : "visible pointer-events-auto translate-y-0 opacity-100"
+              }`}
+            >
+              <div ref={turnstileContainerRef} />
+            </div>
           </>
         )}
 
