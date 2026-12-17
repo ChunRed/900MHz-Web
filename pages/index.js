@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Head from "next/head";
-import Script from "next/script";
 import { io } from "socket.io-client";
 import TelephoneCanvas from "@/components/scene/TelephoneCanvas";
 import HeaderTitle from "@/components/ui/HeaderTitle";
@@ -15,6 +14,7 @@ import SegmentInputHint from "@/components/ui/SegmentInputHint";
 import SendResultModal from "@/components/ui/SendResultModal";
 import MainSevenSegmentBubble from "@/components/ui/MainSevenSegmentBubble";
 import OnboardingGuideModal from "@/components/ui/OnboardingGuideModal";
+import TurnstileGateModal from "@/components/ui/TurnstileGateModal";
 import AuthorInfoButton from "@/components/ui/AuthorInfoButton";
 import DatasheetOverlay from "@/components/ui/DatasheetOverlay";
 import MobileOnlyNotice from "@/components/ui/MobileOnlyNotice";
@@ -47,7 +47,6 @@ const SEND_ENTER_MS = 2850;
 const SEND_EXIT_MS = 1150;
 const SEND_COOLDOWN_MS = 15000;
 const DUPLICATE_BLOCK_MS = 60000;
-const TURNSTILE_AUTO_HIDE_MS = 1000;
 const LAST_SEND_AT_KEY = "900mhz_last_send_at";
 const LAST_SEND_RECORD_KEY = "900mhz_last_send_record";
 const SOCKET_URL =
@@ -88,16 +87,14 @@ export default function Home() {
   const sendRafRef = useRef(null);
   const socketRef = useRef(null);
   const lastSelfSentRef = useRef(null);
-  const turnstileContainerRef = useRef(null);
-  const turnstileWidgetIdRef = useRef(null);
-  const turnstileTokenRef = useRef("");
-  const turnstilePendingRef = useRef(null);
-  const turnstileHideTimerRef = useRef(null);
+  const verificationPassRef = useRef("");
 
   // 裝置檢測：null=尚未檢測、true=手機載體、false=非手機載體（顯示提示並鎖定）
   const [isMobileDevice, setIsMobileDevice] = useState(null);
-  // Cloudflare Turnstile 驗證結果（成功／失敗）後 1 秒自動隱藏 UI，需要互動驗證時自動復原顯示
-  const [isTurnstileHidden, setIsTurnstileHidden] = useState(false);
+  // 入場前 Cloudflare Turnstile 驗證狀態（通過後即卸載驗證元件，互動過程不再跳出）
+  const [isHumanVerified, setIsHumanVerified] = useState(
+    () => !TURNSTILE_SITE_KEY
+  );
   // 監聽 socket.io client_msg 收到的其他使用者新訊息
   const [incomingMessage, setIncomingMessage] = useState({
     matrix: null,
@@ -213,156 +210,14 @@ export default function Home() {
     sendRafRef.current = requestAnimationFrame(step);
   };
 
-  const clearTurnstileHideTimer = useCallback(() => {
-    if (turnstileHideTimerRef.current) {
-      clearTimeout(turnstileHideTimerRef.current);
-      turnstileHideTimerRef.current = null;
-    }
+  const handleHumanVerified = useCallback((passToken) => {
+    verificationPassRef.current = passToken || "";
+    setIsHumanVerified(true);
   }, []);
-
-  const scheduleTurnstileAutoHide = useCallback(() => {
-    clearTurnstileHideTimer();
-    turnstileHideTimerRef.current = setTimeout(() => {
-      setIsTurnstileHidden(true);
-      turnstileHideTimerRef.current = null;
-    }, TURNSTILE_AUTO_HIDE_MS);
-  }, [clearTurnstileHideTimer]);
-
-  // 初始化 Cloudflare Turnstile 隱形人機驗證元件（採官方推薦 execution: "render" 背景預先取票，避免 reset+execute 同時呼叫觸發 600010）
-  const initTurnstileWidget = useCallback(() => {
-    if (
-      !TURNSTILE_SITE_KEY ||
-      typeof window === "undefined" ||
-      !window.turnstile ||
-      !turnstileContainerRef.current ||
-      turnstileWidgetIdRef.current !== null
-    ) {
-      return;
-    }
-
-    turnstileWidgetIdRef.current = window.turnstile.render(
-      turnstileContainerRef.current,
-      {
-        sitekey: TURNSTILE_SITE_KEY,
-        appearance: "interaction-only",
-        execution: "render",
-        retry: "auto",
-        "refresh-expired": "auto",
-        "before-interactive-callback": () => {
-          clearTurnstileHideTimer();
-          setIsTurnstileHidden(false);
-        },
-        callback: (token) => {
-          turnstileTokenRef.current = token;
-          scheduleTurnstileAutoHide();
-          const pending = turnstilePendingRef.current;
-          if (pending) {
-            clearTimeout(pending.timer);
-            turnstilePendingRef.current = null;
-            turnstileTokenRef.current = "";
-            pending.resolve(token);
-          }
-        },
-        "error-callback": (errorCode) => {
-          console.warn("[Turnstile] error-callback:", errorCode);
-          turnstileTokenRef.current = "";
-          scheduleTurnstileAutoHide();
-          const pending = turnstilePendingRef.current;
-          if (pending) {
-            clearTimeout(pending.timer);
-            turnstilePendingRef.current = null;
-            pending.reject(
-              new Error(`人機安全驗證失敗（代碼 ${errorCode || "unknown"}），請重新整理或確認網域設定`)
-            );
-          }
-          // 回傳 true 允許 Turnstile 自動重試瞬時錯誤
-          return true;
-        },
-        "timeout-callback": () => {
-          turnstileTokenRef.current = "";
-          scheduleTurnstileAutoHide();
-          const pending = turnstilePendingRef.current;
-          if (pending) {
-            clearTimeout(pending.timer);
-            turnstilePendingRef.current = null;
-            pending.reject(new Error("安全驗證逾時，請再試一次"));
-          }
-        },
-        "expired-callback": () => {
-          turnstileTokenRef.current = "";
-        },
-      }
-    );
-  }, [clearTurnstileHideTimer, scheduleTurnstileAutoHide]);
-
-  const resetTurnstileWidget = useCallback(() => {
-    turnstileTokenRef.current = "";
-    if (
-      typeof window !== "undefined" &&
-      window.turnstile &&
-      turnstileWidgetIdRef.current !== null
-    ) {
-      try {
-        window.turnstile.reset(turnstileWidgetIdRef.current);
-      } catch {
-        // 忽略重置異常
-      }
-    }
-  }, []);
-
-  const requestTurnstileToken = useCallback(() => {
-    if (!TURNSTILE_SITE_KEY) {
-      return Promise.resolve("");
-    }
-    // 優先直接取用背景已驗證完成的一次性 Token（零延遲、不會觸發 600010）
-    if (turnstileTokenRef.current) {
-      const readyToken = turnstileTokenRef.current;
-      turnstileTokenRef.current = "";
-      return Promise.resolve(readyToken);
-    }
-    if (typeof window === "undefined" || !window.turnstile) {
-      return Promise.reject(
-        new Error("安全驗證元件尚未載入完成，請稍候 1 秒再按傳送")
-      );
-    }
-    if (turnstileWidgetIdRef.current === null) {
-      initTurnstileWidget();
-    }
-    const widgetId = turnstileWidgetIdRef.current;
-    if (widgetId === null) {
-      return Promise.reject(new Error("無法初始化安全驗證元件，請重新整理頁面"));
-    }
-
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        turnstilePendingRef.current = null;
-        scheduleTurnstileAutoHide();
-        reject(new Error("安全驗證逾時，請再試一次"));
-      }, 10000);
-
-      turnstilePendingRef.current = { resolve, reject, timer };
-      try {
-        // 僅在目前尚無可用 Token 時觸發一次 reset，由 execution: "render" 自動取得新 Token
-        clearTurnstileHideTimer();
-        setIsTurnstileHidden(false);
-        window.turnstile.reset(widgetId);
-      } catch {
-        clearTimeout(timer);
-        turnstilePendingRef.current = null;
-        scheduleTurnstileAutoHide();
-        reject(new Error("安全驗證啟動失敗，請重新整理頁面"));
-      }
-    });
-  }, [clearTurnstileHideTimer, initTurnstileWidget, scheduleTurnstileAutoHide]);
-
-  useEffect(() => {
-    if (isMobileDevice === true && TURNSTILE_SITE_KEY) {
-      initTurnstileWidget();
-    }
-  }, [isMobileDevice, initTurnstileWidget]);
 
   const handleClickSend = async () => {
     if (
+      !isHumanVerified ||
       isSubmittingSend ||
       isTransitioningSend ||
       isTransitioningDatasheet ||
@@ -415,22 +270,20 @@ export default function Home() {
 
     setIsSubmittingSend(true);
     try {
-      // 1. 取得一次性 Cloudflare Turnstile 隱形驗證 Token
-      const turnstileToken = await requestTurnstileToken();
-
       // 預先記錄自身送出內容以過濾即將收到的廣播回音
       lastSelfSentRef.current = {
         payload,
         time: Date.now(),
       };
 
-      // 2. 透過 Vercel 安全代理 POST /api/send（由伺服器端帶密鑰轉發至 AWS EB）
+      // 透過 Vercel 安全代理 POST /api/send（沿用入場 Turnstile 核發的通行憑證，由伺服器端帶密鑰轉發至 AWS EB）
       const res = await fetch("/api/send", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           matrix: segmentMatrix,
-          turnstileToken,
+          verificationPass: verificationPassRef.current,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -443,7 +296,7 @@ export default function Home() {
         return;
       }
 
-      // 3. 驗證與轉發成功後啟動 15 秒冷卻並播放發送動畫
+      // 驗證與轉發成功後啟動 15 秒冷卻並播放發送動畫
       const sentAt = Date.now();
       const nextCooldownUntil = sentAt + SEND_COOLDOWN_MS;
       setCooldownUntil(nextCooldownUntil);
@@ -465,8 +318,6 @@ export default function Home() {
       setSendNoticeType("error");
       setIsSendModalOpen(true);
     } finally {
-      // 每次請求結束後在背景自動重置 Turnstile，預先準備下一次傳送用的一次性 Token
-      resetTurnstileWidget();
       setIsSubmittingSend(false);
     }
   };
@@ -532,7 +383,7 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (isMobileDevice !== true) return undefined;
+    if (isMobileDevice !== true || !isHumanVerified) return undefined;
 
     // 唯讀監聽用 Socket.IO（採指數退避重連，避免大量客戶端同時重連造成雪崩）
     const socket = io(SOCKET_URL, {
@@ -571,7 +422,7 @@ export default function Home() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [isMobileDevice]);
+  }, [isMobileDevice, isHumanVerified]);
 
   useEffect(() => {
     return () => {
@@ -580,12 +431,6 @@ export default function Home() {
       }
       if (sendRafRef.current) {
         cancelAnimationFrame(sendRafRef.current);
-      }
-      if (turnstileHideTimerRef.current) {
-        clearTimeout(turnstileHideTimerRef.current);
-      }
-      if (turnstilePendingRef.current?.timer) {
-        clearTimeout(turnstilePendingRef.current.timer);
       }
     };
   }, []);
@@ -921,27 +766,6 @@ export default function Home() {
           onSend={handleClickSend}
         />
 
-        {/* Cloudflare Turnstile 人機驗證掛載容器（置於標題下方非按鈕區，成功或失敗 1 秒後自動淡出隱藏） */}
-        {TURNSTILE_SITE_KEY && (
-          <>
-            <Script
-              src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
-              strategy="afterInteractive"
-              onLoad={initTurnstileWidget}
-            />
-            <div
-              aria-hidden={isTurnstileHidden}
-              className={`fixed top-[calc(env(safe-area-inset-top,0px)+4.5rem)] left-1/2 z-[60] max-w-[calc(100vw-1rem)] -translate-x-1/2 transition-[opacity,translate,transform,visibility] duration-300 ease-out ${
-                isTurnstileHidden
-                  ? "invisible pointer-events-none -translate-y-2 opacity-0 [&_iframe]:pointer-events-none"
-                  : "visible pointer-events-auto translate-y-0 opacity-100"
-              }`}
-            >
-              <div ref={turnstileContainerRef} />
-            </div>
-          </>
-        )}
-
         {/* 傳送內容通知彈窗（未輸入、冷卻中、重複內容或安全驗證拒絕提示） */}
         <SendResultModal
           visible={isSendModalOpen}
@@ -953,12 +777,20 @@ export default function Home() {
           onClose={handleCloseSendModal}
         />
 
-        {/* 初始操作說明畫面（確認後上下壓縮收合退場） */}
+        {/* 初始操作說明畫面（需先通過入場 Cloudflare 驗證才顯示，確認後上下壓縮收合退場） */}
         <OnboardingGuideModal
-          visible={showOnboardingGuide}
+          visible={isHumanVerified && showOnboardingGuide}
           isDarkMode={isDarkMode}
           onClose={() => setShowOnboardingGuide(false)}
         />
+
+        {/* 入場前 Cloudflare Turnstile 人機驗證畫面（通過後即卸載，互動期間不再出現任何 Cloudflare UI） */}
+        {!isHumanVerified && TURNSTILE_SITE_KEY && (
+          <TurnstileGateModal
+            siteKey={TURNSTILE_SITE_KEY}
+            onVerified={handleHumanVerified}
+          />
+        )}
 
         {/* 畫面最下方署名小灰字 */}
         <FooterText

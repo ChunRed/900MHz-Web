@@ -2,23 +2,23 @@
 // POST /api/send — Vercel 伺服器端安全代理
 //   1. 驗證 HTTP Method、Origin 與 8×7 非全零矩陣格式
 //   2. 伺服器端 IP 節流防禦（10 秒冷卻 + 每小時上限，配合 Cloudflare WAF 扛 DDoS）
-//   3. 向 Cloudflare Turnstile 驗證一次性隱形人機驗證 Token
+//   3. 驗證入場 Cloudflare Turnstile 通過後簽發的通行憑證（或單次 Turnstile Token）
 //   4. 附帶不暴露於瀏覽器的 INTERNAL_API_SECRET 轉發至 AWS EB /internal/client-msg
 // ============================================================================
+
+import {
+  getClientIp,
+  getVerificationPassFromRequest,
+  isOriginAllowed,
+  verifyTurnstileWithCloudflare,
+  verifyVerificationPass,
+} from "@/lib/turnstileAuth";
 
 const IP_COOLDOWN_MS = 10 * 1000;
 const IP_HOURLY_WINDOW_MS = 60 * 60 * 1000;
 const IP_HOURLY_MAX = 30;
 
 const ipBuckets = new Map();
-
-function getClientIp(req) {
-  const cfIp = req.headers["cf-connecting-ip"];
-  if (typeof cfIp === "string" && cfIp.trim()) return cfIp.trim();
-  const xff = req.headers["x-forwarded-for"];
-  if (typeof xff === "string" && xff.trim()) return xff.split(",")[0].trim();
-  return req.socket?.remoteAddress || "unknown";
-}
 
 function normalizeMatrix(raw) {
   if (!Array.isArray(raw) || raw.length !== 8) return null;
@@ -35,25 +35,6 @@ function normalizeMatrix(raw) {
     matrix.push(parsedRow);
   }
   return matrix;
-}
-
-function isOriginAllowed(req) {
-  const origin = req.headers.origin;
-  if (!origin) return true; // 同源或伺服器端呼叫
-
-  const host = req.headers.host;
-  try {
-    const parsedOrigin = new URL(origin);
-    if (host && parsedOrigin.host === host) return true;
-  } catch {
-    return false;
-  }
-
-  const allowedList = (process.env.ALLOWED_WEB_ORIGINS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return allowedList.includes(origin);
 }
 
 function checkRateLimit(ip) {
@@ -81,7 +62,7 @@ function checkRateLimit(ip) {
   return { ok: true, bucket, now };
 }
 
-async function verifyTurnstile(token, ip) {
+async function verifyRequestHumanGate(req, ip) {
   const secretKey = (process.env.TURNSTILE_SECRET_KEY || "").trim();
 
   if (!secretKey) {
@@ -92,33 +73,22 @@ async function verifyTurnstile(token, ip) {
     return { ok: true };
   }
 
-  if (!token || typeof token !== "string") {
-    return { ok: false, error: "人機驗證失敗，請重新整理頁面後再試" };
+  // 優先驗證入場 Cloudflare Gate 核發的 HMAC 通行憑證（Cookie 或 Body）
+  const passToken = getVerificationPassFromRequest(req);
+  if (verifyVerificationPass(passToken)) {
+    return { ok: true };
   }
 
-  const body = new URLSearchParams();
-  body.append("secret", secretKey);
-  body.append("response", token);
-  if (ip && ip !== "unknown") {
-    body.append("remoteip", ip);
+  // 相容直接帶一次性 Turnstile Token 的呼叫方式
+  if (typeof req.body?.turnstileToken === "string" && req.body.turnstileToken.trim()) {
+    return verifyTurnstileWithCloudflare(req.body.turnstileToken.trim(), ip);
   }
 
-  const verifyRes = await fetch(
-    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body,
-    }
-  );
-
-  const result = await verifyRes.json().catch(() => ({}));
-  if (!verifyRes.ok || !result.success) {
-    console.warn("[/api/send] Turnstile verification failed:", result["error-codes"]);
-    return { ok: false, error: "安全驗證未通過，請稍候再試" };
-  }
-
-  return { ok: true };
+  return {
+    ok: false,
+    code: "VERIFICATION_REQUIRED",
+    error: "安全驗證已失效，請重新整理頁面完成驗證",
+  };
 }
 
 export default async function handler(req, res) {
@@ -143,10 +113,14 @@ export default async function handler(req, res) {
     return res.status(429).json({ ok: false, error: rateCheck.reason });
   }
 
-  // 1. Cloudflare Turnstile 隱形人機驗證
-  const turnstileCheck = await verifyTurnstile(req.body?.turnstileToken, ip);
+  // 1. 驗證入場 Cloudflare Turnstile 通過後核發的通行憑證
+  const turnstileCheck = await verifyRequestHumanGate(req, ip);
   if (!turnstileCheck.ok) {
-    return res.status(403).json({ ok: false, error: turnstileCheck.error });
+    return res.status(403).json({
+      ok: false,
+      code: turnstileCheck.code,
+      error: turnstileCheck.error,
+    });
   }
 
   // 2. 帶著僅存在於 Vercel 伺服器端的密鑰轉發給 AWS EB Server
