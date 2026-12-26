@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>觀眾訊息紀錄 · 900MHz 作品控制台</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="/socket.io/socket.io.js"></script>
+</head>
+<body class="bg-neutral-100 text-neutral-900 antialiased selection:bg-neutral-900 selection:text-white overflow-x-hidden">
+  <div id="console-main" class="hidden min-h-screen max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-8">
+
+    <!-- Header -->
+    <header class="mb-6">
+      <div class="flex items-center justify-between gap-2 mb-4">
+        <a
+          href="/"
+          class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 hover:text-black transition"
+        >
+          <span>←</span>
+          <span>返回主控台</span>
+        </a>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            id="btn-admin-logout"
+            type="button"
+            class="hidden px-2.5 py-2 text-xs font-semibold rounded-lg border border-red-300 bg-white text-red-600 hover:bg-red-50 transition cursor-pointer"
+          >
+            鎖定
+          </button>
+
+          <!-- Top-Right Navigation Menu -->
+          <div class="relative shrink-0" id="nav-menu-wrapper">
+          <button
+            id="btn-nav-menu"
+            type="button"
+            aria-haspopup="true"
+            aria-expanded="false"
+            aria-controls="nav-menu-dropdown"
+            aria-label="開啟功能選單"
+            class="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg bg-neutral-900 text-white hover:bg-neutral-700 transition border border-neutral-900 cursor-pointer"
+          >
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+              <line x1="3" y1="6" x2="21" y2="6"></line>
+              <line x1="3" y1="12" x2="21" y2="12"></line>
+              <line x1="3" y1="18" x2="21" y2="18"></line>
+            </svg>
+            <span>選單</span>
+          </button>
+
+          <nav
+            id="nav-menu-dropdown"
+            aria-label="主導覽選單"
+            class="hidden absolute right-0 top-full mt-2 w-56 max-w-[calc(100vw-1.5rem)] z-50 rounded-lg border border-neutral-900 bg-white shadow-xl overflow-hidden"
+          >
+            <div class="px-3 py-2 border-b border-neutral-200 bg-neutral-50 text-[11px] font-semibold text-neutral-500">
+              功能頁面
+            </div>
+            <div class="divide-y divide-neutral-100">
+              <a
+                href="/"
+                class="flex items-center justify-between px-3 py-2.5 text-xs text-neutral-800 hover:bg-neutral-100 transition"
+              >
+                <span class="font-semibold">主控台</span>
+                <span class="text-neutral-400">→</span>
+              </a>
+              <a
+                href="/esp32"
+                class="flex items-center justify-between px-3 py-2.5 text-xs text-neutral-800 hover:bg-neutral-100 transition"
+              >
+                <span class="font-semibold">特殊動態測試</span>
+                <span class="text-neutral-400">→</span>
+              </a>
+              <a
+                href="/history"
+                aria-current="page"
+                class="flex items-center justify-between px-3 py-2.5 text-xs bg-neutral-900 text-white"
+              >
+                <span class="font-semibold">觀眾訊息紀錄</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-white/15 text-emerald-300">目前</span>
+              </a>
+            </div>
+          </nav>
+          </div>
+        </div>
+      </div>
+
+      <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-neutral-950 mb-4">
+        觀眾訊息紀錄
+      </h1>
+
+      <!-- Compact Connection & Endpoint Bar -->
+      <div class="rounded-xl border border-neutral-200 bg-white px-3.5 py-3 shadow-xs space-y-2.5 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span id="conn-status" class="inline-flex items-center gap-1.5 font-semibold text-amber-600">
+              <span id="conn-dot" class="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+              <span id="conn-text">連線中...</span>
+            </span>
+            <span class="text-neutral-500">近期訊息 <strong id="buffer-count" class="font-mono text-neutral-900 tabular-nums">0 / 20</strong></span>
+            <span class="text-neutral-500">亮起燈段 <strong id="live-active-bits" class="font-mono text-neutral-900 tabular-nums">00 / 56</strong></span>
+          </div>
+
+          <div class="inline-flex rounded-md border border-neutral-300 bg-neutral-50 p-0.5 shrink-0" role="group" aria-label="切換連線伺服器">
+            <button
+              id="btn-env-prod"
+              type="button"
+              class="px-2.5 py-1 text-[11px] font-semibold rounded transition cursor-pointer"
+            >
+              正式站
+            </button>
+            <button
+              id="btn-env-local"
+              type="button"
+              class="px-2.5 py-1 text-[11px] font-semibold rounded transition cursor-pointer"
+            >
+              本機測試
+            </button>
+          </div>
+        </div>
+        <div class="pt-2 border-t border-neutral-100 flex items-center gap-2 min-w-0 text-[11px]">
+          <span class="text-neutral-400 shrink-0">連線伺服器</span>
+          <span id="active-endpoint-url" class="font-mono text-neutral-600 font-medium truncate"></span>
+        </div>
+      </div>
+    </header>
+
+    <div class="space-y-6">
+    <!-- SECTION 1: 點選紀錄預覽 -->
+    <section class="rounded-xl border border-neutral-200 bg-white shadow-xs overflow-hidden">
+      <div class="px-4 py-3.5 sm:px-5 bg-neutral-50 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <span class="inline-flex items-center justify-center w-6 h-6 rounded-md bg-neutral-900 text-white text-[11px] font-mono font-bold shrink-0">01</span>
+          <h2 class="text-base sm:text-lg font-bold tracking-tight text-neutral-950">
+            點選紀錄預覽
+          </h2>
+          <span id="hud-mode-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-700">
+            最新
+          </span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+          <span id="hud-timestamp" class="tabular-nums">尚無觀眾訊息</span>
+          <button
+            id="btn-return-live"
+            type="button"
+            class="hidden text-[11px] px-2 py-0.5 rounded border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 transition cursor-pointer"
+          >
+            回到最新
+          </button>
+        </div>
+      </div>
+
+      <div class="p-3.5 sm:p-5">
+        <!-- 8 Seven-Segment Display Modules (Always 8 side-by-side cleanly on mobile) -->
+        <div id="live-seg-grid" class="grid grid-cols-8 gap-1 sm:gap-2.5"></div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: 最近 20 筆觀眾訊息 -->
+    <section class="rounded-xl border border-neutral-200 bg-white shadow-xs overflow-hidden">
+      <div class="px-4 py-3.5 sm:px-5 bg-neutral-50 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <span class="inline-flex items-center justify-center w-6 h-6 rounded-md bg-neutral-900 text-white text-[11px] font-mono font-bold shrink-0">02</span>
+          <h2 class="text-base sm:text-lg font-bold tracking-tight text-neutral-950">
+            最近 20 筆觀眾訊息
+          </h2>
+        </div>
+
+        <button
+          id="btn-send-test"
+          type="button"
+          class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-neutral-900 text-white hover:bg-neutral-700 active:bg-black transition border border-neutral-900 cursor-pointer"
+        >
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <span>傳送測試訊息</span>
+        </button>
+      </div>
+
+      <div class="p-3.5 sm:p-5">
+        <!-- Mobile Card View (Zero horizontal scrolling, all info directly visible) -->
+        <div id="history-mobile-list" class="md:hidden space-y-3">
+          <!-- Populated by JS -->
+        </div>
+
+        <!-- Desktop Table View (md and above) -->
+        <div class="hidden md:block rounded-lg border border-neutral-200 bg-white overflow-hidden">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold text-neutral-600">
+                <th class="py-2.5 px-3 w-16">編號</th>
+                <th class="py-2.5 px-3 w-28">接收時間</th>
+                <th class="py-2.5 px-3 w-28">亮起燈段</th>
+                <th class="py-2.5 px-3 w-64">顯示圖案（8 顆）</th>
+                <th class="py-2.5 px-3">各燈段明細（1=亮 / 0=滅）</th>
+              </tr>
+            </thead>
+            <tbody id="history-tbody" class="divide-y divide-neutral-100 text-xs font-mono">
+              <!-- Populated by JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    </div>
+
+    <!-- Minimal Footer -->
+    <footer class="mt-6 flex items-center justify-end text-[11px] font-mono text-neutral-400">
+      <span id="socket-id-label">連線編號：--</span>
+    </footer>
+  </div>
+
+  <!-- Mandatory Admin Password Gate (Must unlock before viewing history) -->
+  <div
+    id="viewer-auth-modal"
+    class="fixed inset-0 z-50 flex flex-col items-center justify-center bg-neutral-950 px-4 text-neutral-100"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="viewer-auth-title"
+  >
+    <div class="mb-6 text-center">
+      <div class="text-2xl font-bold tracking-tight text-white">900MHz 作品控制台</div>
+      <div class="mt-1 text-xs text-neutral-400">請先完成管理員驗證以觀看訊息紀錄</div>
+    </div>
+
+    <form
+      id="viewer-auth-form"
+      class="w-full max-w-sm rounded-xl border border-neutral-800 bg-neutral-900/90 text-neutral-100 p-6 shadow-2xl"
+    >
+      <div class="flex items-center justify-between border-b border-neutral-800 pb-3 mb-4">
+        <div class="flex items-center gap-2">
+          <span class="bg-white text-black px-1.5 py-0.5 rounded text-[10px] font-bold">驗證</span>
+          <h2 id="viewer-auth-title" class="text-sm font-bold tracking-wider">管理員密碼驗證</h2>
+        </div>
+        <span id="viewer-auth-env" class="text-[11px] text-neutral-400">正式站</span>
+      </div>
+      <p class="text-xs text-neutral-400 leading-relaxed mb-4">
+        進入觀眾訊息紀錄頁面須先輸入管理員密碼。
+      </p>
+      <label for="viewer-auth-password" class="block text-xs text-neutral-400 mb-1.5">
+        管理員密碼
+      </label>
+      <input
+        id="viewer-auth-password"
+        type="password"
+        autocomplete="current-password"
+        required
+        placeholder="請輸入管理員密碼"
+        class="w-full rounded-lg border border-neutral-700 bg-black px-3 py-2.5 text-sm text-white focus:border-white focus:outline-none mb-2"
+      />
+      <p id="viewer-auth-error" class="min-h-[20px] text-xs text-red-400 mb-3"></p>
+      <div class="flex items-center justify-between gap-2">
+        <a
+          href="/"
+          class="px-3 py-2.5 text-xs rounded-lg border border-neutral-700 text-neutral-300 hover:bg-neutral-800 transition"
+        >
+          返回主控台
+        </a>
+        <button
+          id="btn-viewer-auth-submit"
+          type="submit"
+          class="flex-1 rounded-lg bg-white text-black px-4 py-2.5 text-xs font-bold tracking-wider hover:bg-neutral-200 transition cursor-pointer"
+        >
+          驗證並進入
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <script>
+    // =========================================================
+    // Top-Right Navigation Menu Toggle
+    // =========================================================
+    const navMenuWrapperEl = document.getElementById('nav-menu-wrapper');
+    const btnNavMenu = document.getElementById('btn-nav-menu');
+    const navMenuDropdownEl = document.getElementById('nav-menu-dropdown');
+
+    function setMenuOpen(open) {
+      navMenuDropdownEl.classList.toggle('hidden', !open);
+      btnNavMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+
+    btnNavMenu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isOpen = !navMenuDropdownEl.classList.contains('hidden');
+      setMenuOpen(!isOpen);
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!navMenuWrapperEl.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    });
+
+    // =========================================================
+    // Socket.IO Endpoint Config (Easy switch: PROD <-> LOCAL)
+    // =========================================================
+    const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+    const SOCKET_ENDPOINTS = {
+      prod: 'https://900mhz-server.nosidehere.space',
+      local: isLocalHost ? window.location.origin : 'http://localhost:3000'
+    };
+
+    const ENV_STORAGE_KEY = '900mhz_socket_env';
+    const ADMIN_TOKEN_PREFIX = '900mhz_admin_token_';
+    let currentEnv = localStorage.getItem(ENV_STORAGE_KEY) || (isLocalHost ? 'local' : 'prod');
+    if (!SOCKET_ENDPOINTS[currentEnv]) currentEnv = 'prod';
+
+    const MAX_HISTORY = 20;
+    const createZeroMatrix = () => Array.from({ length: 8 }, () => Array(7).fill(0));
+    const DEFAULT_MATRIX = createZeroMatrix();
+
+    const TEST_MATRIX = [
+      [1,0,0,0,0,0,0],
+      [0,0,0,0,0,0,1],
+      [0,0,0,1,0,0,0],
+      [1,0,0,0,0,0,0],
+      [0,0,0,0,0,0,1],
+      [0,0,0,1,0,0,0],
+      [1,0,0,0,0,0,0],
+      [0,0,0,0,0,0,1]
+    ];
+
+    const SEG_POLYGONS = [
+      '7,5 10,2 30,2 33,5 30,8 10,8',
+      '35,7 38,10 38,29 35,32 32,29 32,10',
+      '35,36 38,39 38,58 35,61 32,58 32,39',
+      '7,63 10,60 30,60 33,63 30,66 10,66',
+      '5,36 8,39 8,58 5,61 2,58 2,39',
+      '5,7 8,10 8,29 5,32 2,29 2,10',
+      '7,34 10,31 30,31 33,34 30,37 10,37'
+    ];
+
+    let socket = null;
+    let records = [];
+    let localSeq = 0;
+    let inspectedSeq = null;
+    let pendingAuthAction = null;
+
+    // DOM refs
+    const connStatusEl = document.getElementById('conn-status');
+    const connDotEl = document.getElementById('conn-dot');
+    const connTextEl = document.getElementById('conn-text');
+    const bufferCountEl = document.getElementById('buffer-count');
+    const liveActiveBitsEl = document.getElementById('live-active-bits');
+    const liveSegGridEl = document.getElementById('live-seg-grid');
+    const hudModeBadgeEl = document.getElementById('hud-mode-badge');
+    const hudTimestampEl = document.getElementById('hud-timestamp');
+    const btnReturnLive = document.getElementById('btn-return-live');
+    const historyTbodyEl = document.getElementById('history-tbody');
+    const historyMobileListEl = document.getElementById('history-mobile-list');
+    const btnSendTest = document.getElementById('btn-send-test');
+    const socketIdLabelEl = document.getElementById('socket-id-label');
+    const activeEndpointUrlEl = document.getElementById('active-endpoint-url');
+    const btnEnvProd = document.getElementById('btn-env-prod');
+    const btnEnvLocal = document.getElementById('btn-env-local');
+
+    // Auth Modal DOM refs
+    const consoleMainEl = document.getElementById('console-main');
+    const btnAdminLogoutEl = document.getElementById('btn-admin-logout');
+    const viewerAuthModalEl = document.getElementById('viewer-auth-modal');
+    const viewerAuthFormEl = document.getElementById('viewer-auth-form');
+    const viewerAuthEnvEl = document.getElementById('viewer-auth-env');
+    const viewerAuthPasswordEl = document.getElementById('viewer-auth-password');
+    const viewerAuthErrorEl = document.getElementById('viewer-auth-error');
+    const btnViewerAuthSubmit = document.getElementById('btn-viewer-auth-submit');
+
+    function getAdminToken(env = currentEnv) {
+      return sessionStorage.getItem(`${ADMIN_TOKEN_PREFIX}${env}`) || '';
+    }
+
+    function setAdminToken(token, env = currentEnv) {
+      if (token) {
+        sessionStorage.setItem(`${ADMIN_TOKEN_PREFIX}${env}`, token);
+      } else {
+        sessionStorage.removeItem(`${ADMIN_TOKEN_PREFIX}${env}`);
+      }
+    }
+
+    function openAuthModal(onSuccess, errMsg = '') {
+      pendingAuthAction = onSuccess || null;
+      viewerAuthEnvEl.textContent = currentEnv === 'prod' ? '正式站' : '本機測試';
+      viewerAuthErrorEl.textContent = errMsg;
+      viewerAuthPasswordEl.value = '';
+      consoleMainEl.classList.add('hidden');
+      btnAdminLogoutEl.classList.add('hidden');
+      viewerAuthModalEl.classList.remove('hidden');
+      setTimeout(() => viewerAuthPasswordEl.focus(), 50);
+    }
+
+    function closeAuthModal() {
+      pendingAuthAction = null;
+      viewerAuthErrorEl.textContent = '';
+      viewerAuthPasswordEl.value = '';
+      viewerAuthModalEl.classList.add('hidden');
+      consoleMainEl.classList.remove('hidden');
+      btnAdminLogoutEl.classList.remove('hidden');
+    }
+
+    async function verifyOrPromptAdmin(env) {
+      currentEnv = env;
+      localStorage.setItem(ENV_STORAGE_KEY, env);
+      updateEndpointUI();
+
+      const savedToken = getAdminToken(env);
+      if (!savedToken) {
+        if (socket) {
+          socket.removeAllListeners();
+          socket.disconnect();
+        }
+        setConnectionState('offline');
+        openAuthModal(null, '');
+        return;
+      }
+
+      try {
+        const res = await fetch(`${SOCKET_ENDPOINTS[env]}/api/admin/verify`, {
+          headers: { Authorization: `Bearer ${savedToken}` }
+        });
+        if (res.ok) {
+          closeAuthModal();
+          connectSocket(env);
+          return;
+        }
+      } catch {
+        // Fallback to lock screen on network failure
+      }
+
+      setAdminToken('', env);
+      if (socket) {
+        socket.removeAllListeners();
+        socket.disconnect();
+      }
+      setConnectionState('offline');
+      openAuthModal(null, '連線驗證逾時或密碼已變更，請重新輸入密碼');
+    }
+
+    function formatTime(isoOrDate) {
+      const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      const ss = String(d.getSeconds()).padStart(2, '0');
+      const ms = String(d.getMilliseconds()).padStart(3, '0');
+      return `${hh}:${mm}:${ss}.${ms}`;
+    }
+
+    function normalizeMatrix(data) {
+      if (!Array.isArray(data) || data.length !== 8) return createZeroMatrix();
+      return data.map((row) =>
+        Array.isArray(row) && row.length === 7
+          ? row.map((v) => (Number(v) === 1 ? 1 : 0))
+          : Array(7).fill(0)
+      );
+    }
+
+    function countActiveBits(matrix) {
+      let active = 0;
+      let total = 0;
+      for (const row of matrix) {
+        if (Array.isArray(row)) {
+          for (const val of row) {
+            total += 1;
+            if (Number(val) === 1) active += 1;
+          }
+        }
+      }
+      return { active, total: total || 56 };
+    }
+
+    function renderSevenSegSVG(bits, sizeClass) {
+      const safeBits = Array.isArray(bits) ? bits : [0,0,0,0,0,0,0];
+      const polygons = SEG_POLYGONS.map((pts, idx) => {
+        const isOn = Number(safeBits[idx]) === 1;
+        const fill = isOn ? '#059669' : '#e5e7eb';
+        return `<polygon points="${pts}" fill="${fill}" />`;
+      }).join('');
+
+      return `
+        <svg viewBox="0 0 40 68" class="${sizeClass}" aria-hidden="true">
+          ${polygons}
+        </svg>
+      `;
+    }
+
+    function renderLiveHUD(matrix, metaText, isInspected) {
+      const safeMatrix = normalizeMatrix(matrix);
+      const { active, total } = countActiveBits(safeMatrix);
+      liveActiveBitsEl.textContent = `${String(active).padStart(2, '0')} / ${total}`;
+      hudTimestampEl.textContent = metaText;
+
+      if (isInspected) {
+        hudModeBadgeEl.textContent = '檢視中';
+        hudModeBadgeEl.className = 'text-[11px] font-semibold px-2 py-0.5 rounded border border-neutral-300 bg-neutral-100 text-neutral-800';
+        btnReturnLive.classList.remove('hidden');
+      } else {
+        hudModeBadgeEl.textContent = '最新';
+        hudModeBadgeEl.className = 'text-[11px] font-semibold px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-700';
+        btnReturnLive.classList.add('hidden');
+      }
+
+      liveSegGridEl.innerHTML = safeMatrix.map((digitBits, idx) => {
+        const safeBits = Array.isArray(digitBits) ? digitBits : [0,0,0,0,0,0,0];
+        const bitSpans = safeBits.map((v) =>
+          Number(v) === 1
+            ? '<span class="text-emerald-700 font-bold">1</span>'
+            : '<span class="text-neutral-300">0</span>'
+        ).join('');
+
+        return `
+          <div class="rounded-lg border border-neutral-200 bg-neutral-50/60 px-1 py-2 sm:px-2 sm:py-2.5 flex flex-col items-center min-w-0 overflow-hidden">
+            <div class="w-full flex items-center justify-center text-[9px] sm:text-[10px] font-mono text-neutral-400 mb-1.5 sm:mb-2 pb-1 border-b border-neutral-100">
+              <span class="font-semibold text-neutral-600">#${idx + 1}</span>
+            </div>
+            ${renderSevenSegSVG(safeBits, 'w-full max-w-[30px] sm:max-w-[40px] h-auto')}
+            <div class="hidden sm:block mt-2 text-[10px] leading-none font-mono tracking-widest tabular-nums whitespace-nowrap">
+              ${bitSpans}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderRowSevenSegStrip(matrix) {
+      return `
+        <div class="inline-flex items-center gap-1.5 bg-neutral-50 border border-neutral-200 px-2 py-1.5">
+          ${matrix.map((digitBits) => renderSevenSegSVG(digitBits, 'w-5 h-[34px] shrink-0')).join('')}
+        </div>
+      `;
+    }
+
+    function renderMobileSevenSegStrip(matrix) {
+      return `
+        <div class="grid grid-cols-8 gap-1 rounded-md bg-neutral-50 border border-neutral-200 p-1.5">
+          ${matrix.map((digitBits, idx) => `
+            <div class="flex flex-col items-center min-w-0">
+              <span class="text-[8px] font-mono text-neutral-400 leading-none mb-1">#${idx + 1}</span>
+              ${renderSevenSegSVG(digitBits, 'w-full max-w-[30px] h-auto')}
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    function renderRawHighlighted(matrix) {
+      const formattedRows = matrix.map((row) => {
+        if (!Array.isArray(row)) return '[]';
+        const cells = row.map((v) =>
+          Number(v) === 1
+            ? '<span class="text-emerald-700 font-bold">1</span>'
+            : '<span class="text-neutral-400">0</span>'
+        ).join(',');
+        return `[${cells}]`;
+      });
+      return `[${formattedRows.join(', ')}]`;
+    }
+
+    function renderMobileRawGrid(matrix) {
+      return `
+        <div class="grid grid-cols-2 gap-x-2 gap-y-1 rounded-md bg-neutral-50/80 border border-neutral-200/70 px-2 py-1.5 text-[10px] font-mono tabular-nums">
+          ${matrix.map((row, idx) => {
+            const safeRow = Array.isArray(row) ? row : [0,0,0,0,0,0,0];
+            const cells = safeRow.map((v) =>
+              Number(v) === 1
+                ? '<span class="text-emerald-700 font-bold">1</span>'
+                : '<span class="text-neutral-400">0</span>'
+            ).join(',');
+            return `<div class="truncate"><span class="text-neutral-400 mr-1">#${idx + 1}:</span>[${cells}]</div>`;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    function bindSelectSeqHandlers(containerEl, selector) {
+      containerEl.querySelectorAll(selector).forEach((el) => {
+        el.addEventListener('click', () => {
+          const seq = Number(el.getAttribute('data-seq'));
+          const found = records.find((r) => r.seq === seq);
+          if (!found) return;
+          inspectedSeq = seq;
+          renderLiveHUD(found.data, `第 ${found.seq} 筆 · ${formatTime(found.timestamp).slice(0, 8)}`, true);
+          renderHistoryViews(false);
+        });
+      });
+    }
+
+    function renderHistoryViews(flashFirst = false) {
+      bufferCountEl.textContent = `${records.length} / ${MAX_HISTORY}`;
+
+      if (records.length === 0) {
+        historyMobileListEl.innerHTML = `
+          <div class="rounded-lg border border-neutral-200 bg-neutral-50/60 px-4 py-8 text-center text-neutral-400">
+            <div class="mb-2 text-xs text-neutral-600 font-semibold">目前尚無觀眾傳送的訊息紀錄</div>
+            <div class="text-[11px] leading-relaxed">點擊上方「傳送測試訊息」按鈕即可測試收發效果</div>
+          </div>
+        `;
+        historyTbodyEl.innerHTML = `
+          <tr>
+            <td colspan="5" class="py-10 px-4 text-center text-neutral-400">
+              <div class="mb-2 text-neutral-600 font-semibold">目前尚無觀眾傳送的訊息紀錄</div>
+              <div class="mt-1 text-[11px]">點擊上方「傳送測試訊息」按鈕即可測試收發效果</div>
+            </td>
+          </tr>
+        `;
+        renderLiveHUD(DEFAULT_MATRIX, '尚無觀眾訊息', false);
+        return;
+      }
+
+      // 1. Render Mobile Cards (All info visible, zero horizontal scroll)
+      historyMobileListEl.innerHTML = records.map((rec, idx) => {
+        const { active, total } = countActiveBits(rec.data);
+        const pct = Math.round((active / total) * 100);
+        const isSelected = inspectedSeq === rec.seq;
+        const cardStyle = isSelected
+          ? 'border-neutral-900 bg-neutral-50/80 ring-1 ring-neutral-900'
+          : (idx === 0 && flashFirst ? 'border-neutral-200 bg-white row-flash' : 'border-neutral-200 bg-white');
+
+        return `
+          <article
+            data-seq="${rec.seq}"
+            class="rounded-lg border ${cardStyle} p-3 space-y-2.5 cursor-pointer transition-colors"
+            title="點擊於上方預覽此筆訊息"
+          >
+            <!-- Meta Row -->
+            <div class="flex items-center justify-between gap-2 pb-2 border-b border-neutral-100 text-xs">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="px-1.5 py-0.5 rounded bg-neutral-900 text-white text-[10px] font-mono font-bold tabular-nums shrink-0">
+                  第 ${rec.seq} 筆
+                </span>
+                <span class="text-[11px] font-mono text-neutral-700 tabular-nums truncate">
+                  ${formatTime(rec.timestamp).slice(0, 8)}
+                </span>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="text-[11px] font-mono tabular-nums font-semibold ${active > 0 ? 'text-neutral-900' : 'text-neutral-400'}">
+                  亮燈 ${String(active).padStart(2, '0')}/${total}
+                </span>
+                <div class="w-10 h-1.5 rounded-full bg-neutral-100 overflow-hidden">
+                  <div class="h-full bg-emerald-600" style="width: ${pct}%"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- All 8 Seven-Segment Displays in One Row -->
+            ${renderMobileSevenSegStrip(rec.data)}
+
+            <!-- Structured Segment Detail (2-col 8-digit breakdown, zero horizontal overflow) -->
+            <div>
+              <div class="text-[10px] text-neutral-400 mb-1">各顯示器燈段明細（1=亮 / 0=滅）</div>
+              ${renderMobileRawGrid(rec.data)}
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      // 2. Render Desktop Table
+      historyTbodyEl.innerHTML = records.map((rec, idx) => {
+        const { active, total } = countActiveBits(rec.data);
+        const pct = Math.round((active / total) * 100);
+        const isSelected = inspectedSeq === rec.seq;
+        const rowHighlight = isSelected
+          ? 'bg-neutral-100/90'
+          : (idx === 0 && flashFirst ? 'row-flash hover:bg-neutral-50' : 'hover:bg-neutral-50');
+
+        return `
+          <tr
+            data-seq="${rec.seq}"
+            class="cursor-pointer transition-colors ${rowHighlight}"
+            title="點擊於上方預覽此筆訊息"
+          >
+            <td class="py-2.5 px-3 tabular-nums text-neutral-500 font-semibold">
+              #${String(rec.seq).padStart(3, '0')}
+            </td>
+            <td class="py-2.5 px-3 tabular-nums text-neutral-700 whitespace-nowrap">
+              ${formatTime(rec.timestamp).slice(0, 8)}
+            </td>
+            <td class="py-2.5 px-3 whitespace-nowrap">
+              <div class="flex items-center gap-2">
+                <span class="tabular-nums font-semibold ${active > 0 ? 'text-neutral-900' : 'text-neutral-400'}">
+                  ${String(active).padStart(2, '0')}/${total}
+                </span>
+                <div class="w-8 h-1.5 rounded-full bg-neutral-100 overflow-hidden">
+                  <div class="h-full bg-emerald-600" style="width: ${pct}%"></div>
+                </div>
+              </div>
+            </td>
+            <td class="py-2.5 px-3 whitespace-nowrap">
+              ${renderRowSevenSegStrip(rec.data)}
+            </td>
+            <td class="py-2.5 px-3 text-[11px] leading-relaxed break-all text-neutral-600">
+              ${renderRawHighlighted(rec.data)}
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      bindSelectSeqHandlers(historyMobileListEl, 'article[data-seq]');
+      bindSelectSeqHandlers(historyTbodyEl, 'tr[data-seq]');
+
+      if (inspectedSeq === null) {
+        const latest = records[0];
+        renderLiveHUD(latest.data, `第 ${latest.seq} 筆 · ${formatTime(latest.timestamp).slice(0, 8)}`, false);
+      }
+    }
+
+    function updateEndpointUI() {
+      const targetUrl = SOCKET_ENDPOINTS[currentEnv];
+      activeEndpointUrlEl.textContent = targetUrl;
+
+      const activeBtnClass = 'px-2.5 py-1 text-[11px] font-semibold rounded bg-neutral-900 text-white transition cursor-pointer';
+      const inactiveBtnClass = 'px-2.5 py-1 text-[11px] font-semibold rounded text-neutral-500 hover:text-neutral-900 transition cursor-pointer';
+
+      btnEnvProd.className = currentEnv === 'prod' ? activeBtnClass : inactiveBtnClass;
+      btnEnvLocal.className = currentEnv === 'local' ? activeBtnClass : inactiveBtnClass;
+    }
+
+    function setConnectionState(state, socketId = '--') {
+      if (state === 'online') {
+        connStatusEl.className = 'inline-flex items-center gap-1.5 font-semibold text-emerald-700 truncate';
+        connDotEl.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0';
+        connTextEl.textContent = '已連線';
+        socketIdLabelEl.textContent = `連線編號：${socketId}`;
+      } else if (state === 'connecting') {
+        connStatusEl.className = 'inline-flex items-center gap-1.5 font-semibold text-amber-600 truncate';
+        connDotEl.className = 'w-2 h-2 rounded-full bg-amber-500 shrink-0';
+        connTextEl.textContent = '連線中...';
+        socketIdLabelEl.textContent = '連線編號：--';
+      } else {
+        connStatusEl.className = 'inline-flex items-center gap-1.5 font-semibold text-red-600 truncate';
+        connDotEl.className = 'w-2 h-2 rounded-full bg-red-500 shrink-0';
+        connTextEl.textContent = '已斷線';
+        socketIdLabelEl.textContent = '連線編號：--';
+      }
+    }
+
+    function connectSocket(env) {
+      currentEnv = env;
+      localStorage.setItem(ENV_STORAGE_KEY, env);
+      updateEndpointUI();
+      setConnectionState('connecting');
+
+      if (socket) {
+        socket.removeAllListeners();
+        socket.disconnect();
+      }
+
+      records = [];
+      localSeq = 0;
+      inspectedSeq = null;
+      renderHistoryViews(false);
+
+      const targetUrl = SOCKET_ENDPOINTS[env];
+      const adminToken = getAdminToken(env);
+      socket = io(targetUrl, {
+        transports: ['websocket', 'polling'],
+        auth: adminToken ? { adminToken } : {}
+      });
+
+      socket.on('connect', () => {
+        setConnectionState('online', socket.id);
+      });
+
+      socket.on('disconnect', () => {
+        setConnectionState('offline');
+      });
+
+      socket.on('connect_error', () => {
+        setConnectionState('offline');
+      });
+
+      socket.on('auth_error', () => {
+        setAdminToken('');
+        openAuthModal(() => {
+          connectSocket(currentEnv);
+        });
+      });
+
+      socket.on('history_init', (serverHistory) => {
+        if (Array.isArray(serverHistory) && serverHistory.length > 0) {
+          records = serverHistory.slice(0, MAX_HISTORY);
+          localSeq = records[0].seq || records.length;
+          renderHistoryViews(false);
+        }
+      });
+
+      socket.on('client_msg', (data) => {
+        localSeq += 1;
+        const newRecord = {
+          seq: localSeq,
+          timestamp: new Date().toISOString(),
+          data: normalizeMatrix(data)
+        };
+
+        records.unshift(newRecord);
+        if (records.length > MAX_HISTORY) {
+          records.length = MAX_HISTORY;
+        }
+
+        if (inspectedSeq !== null && !records.some((r) => r.seq === inspectedSeq)) {
+          inspectedSeq = null;
+        }
+
+        renderHistoryViews(true);
+      });
+    }
+
+    // Auth Modal Submit
+    viewerAuthFormEl.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const password = viewerAuthPasswordEl.value;
+      if (!password) return;
+
+      btnViewerAuthSubmit.disabled = true;
+      btnViewerAuthSubmit.textContent = '驗證中...';
+      viewerAuthErrorEl.textContent = '';
+
+      try {
+        const res = await fetch(`${SOCKET_ENDPOINTS[currentEnv]}/api/admin/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.token) {
+          viewerAuthErrorEl.textContent = data.error || '驗證失敗，請確認密碼';
+          return;
+        }
+        setAdminToken(data.token);
+        const cb = pendingAuthAction;
+        closeAuthModal();
+        connectSocket(currentEnv);
+        if (typeof cb === 'function') cb();
+      } catch {
+        viewerAuthErrorEl.textContent = '無法連線至伺服器';
+      } finally {
+        btnViewerAuthSubmit.disabled = false;
+        btnViewerAuthSubmit.textContent = '驗證並進入';
+      }
+    });
+
+    btnAdminLogoutEl.addEventListener('click', () => {
+      setAdminToken('', currentEnv);
+      if (socket) {
+        socket.removeAllListeners();
+        socket.disconnect();
+      }
+      setConnectionState('offline');
+      openAuthModal(null, '頁面已鎖定，請輸入密碼重新進入');
+    });
+
+    btnReturnLive.addEventListener('click', () => {
+      inspectedSeq = null;
+      renderHistoryViews(false);
+    });
+
+    btnEnvProd.addEventListener('click', () => {
+      if (currentEnv !== 'prod') verifyOrPromptAdmin('prod');
+    });
+
+    btnEnvLocal.addEventListener('click', () => {
+      if (currentEnv !== 'local') verifyOrPromptAdmin('local');
+    });
+
+    btnSendTest.addEventListener('click', () => {
+      if (!socket) return;
+      if (!getAdminToken()) {
+        openAuthModal(() => {
+          setTimeout(() => {
+            if (socket) socket.emit('client_msg', TEST_MATRIX);
+          }, 400);
+        });
+        return;
+      }
+      socket.emit('client_msg', TEST_MATRIX);
+    });
+
+    // Init
+    verifyOrPromptAdmin(currentEnv);
+  </script>
+</body>
+</html>

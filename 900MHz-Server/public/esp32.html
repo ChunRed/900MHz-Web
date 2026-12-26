@@ -3,246 +3,283 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ESP32 特殊動態控制台 · 900MHz Server Viewer</title>
+  <title>特殊動態測試 · 900MHz 作品控制台</title>
   <link rel="stylesheet" href="/styles.css" />
   <script src="/socket.io/socket.io.js"></script>
   <script src="/esp32-animations.js"></script>
 </head>
-<body class="bg-white text-neutral-900 antialiased selection:bg-neutral-900 selection:text-white">
-  <div class="min-h-screen max-w-6xl mx-auto px-4 sm:px-6 py-8">
+<body class="bg-neutral-100 text-neutral-900 antialiased selection:bg-neutral-900 selection:text-white overflow-x-hidden">
+  <div id="console-main" class="hidden min-h-screen max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-8">
 
     <!-- Header -->
-    <header class="mb-6 pb-5 border-b border-neutral-200">
-      <div class="flex items-center justify-between mb-3">
+    <header class="mb-6">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
         <a
           href="/"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono font-semibold border border-neutral-300 text-neutral-700 hover:bg-neutral-100 hover:text-black transition"
+          class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 hover:text-black transition"
         >
           <span>←</span>
-          <span>返回監看主頁</span>
+          <span>返回主控台</span>
         </a>
         <div class="flex items-center gap-2">
-          <span class="text-[11px] font-mono uppercase tracking-[0.18em] text-neutral-400">
-            ESP32 ANIMATION CONTROLLER
-          </span>
           <button
             id="btn-admin-logout"
             type="button"
-            class="hidden px-2.5 py-1 text-[11px] font-mono font-semibold border border-red-300 text-red-600 hover:bg-red-50 transition cursor-pointer"
+            class="hidden px-2.5 py-2 text-xs font-semibold rounded-lg border border-red-300 bg-white text-red-600 hover:bg-red-50 transition cursor-pointer"
           >
-            鎖定控制台
+            鎖定
           </button>
+
+          <!-- Top-Right Navigation Menu -->
+          <div class="relative shrink-0" id="nav-menu-wrapper">
+            <button
+              id="btn-nav-menu"
+              type="button"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="nav-menu-dropdown"
+              aria-label="開啟功能選單"
+              class="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg bg-neutral-900 text-white hover:bg-neutral-700 transition border border-neutral-900 cursor-pointer"
+            >
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6"></line>
+                <line x1="3" y1="12" x2="21" y2="12"></line>
+                <line x1="3" y1="18" x2="21" y2="18"></line>
+              </svg>
+              <span>選單</span>
+            </button>
+
+            <nav
+              id="nav-menu-dropdown"
+              aria-label="主導覽選單"
+              class="hidden absolute right-0 top-full mt-2 w-56 max-w-[calc(100vw-1.5rem)] z-50 rounded-lg border border-neutral-900 bg-white shadow-xl overflow-hidden"
+            >
+              <div class="px-3 py-2 border-b border-neutral-200 bg-neutral-50 text-[11px] font-semibold text-neutral-500">
+                功能頁面
+              </div>
+              <div class="divide-y divide-neutral-100">
+                <a
+                  href="/"
+                  class="flex items-center justify-between px-3 py-2.5 text-xs text-neutral-800 hover:bg-neutral-100 transition"
+                >
+                  <span class="font-semibold">主控台</span>
+                  <span class="text-neutral-400">→</span>
+                </a>
+                <a
+                  href="/esp32"
+                  aria-current="page"
+                  class="flex items-center justify-between px-3 py-2.5 text-xs bg-neutral-900 text-white"
+                >
+                  <span class="font-semibold">特殊動態測試</span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-white/15 text-emerald-300">目前</span>
+                </a>
+                <a
+                  href="/history"
+                  class="flex items-center justify-between px-3 py-2.5 text-xs text-neutral-800 hover:bg-neutral-100 transition"
+                >
+                  <span class="font-semibold">觀眾訊息紀錄</span>
+                  <span class="text-neutral-400">→</span>
+                </a>
+              </div>
+            </nav>
+          </div>
         </div>
       </div>
 
-      <div class="flex flex-col items-center">
-        <div class="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.2em] text-neutral-400 mb-1.5">
-          <span>900MHz SERVER VIEWER</span>
-          <span>/</span>
-          <span>EVENT: esp32-msg [MODE, 8×7, SPEED]</span>
-        </div>
-        <h1 class="text-center text-2xl sm:text-3xl font-bold tracking-tight text-black">
-          ESP32 特殊動態控制台
-        </h1>
-      </div>
+      <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-neutral-950 mb-4">
+        特殊動態測試
+      </h1>
 
-      <!-- Compact Telemetry Status Strip -->
-      <div class="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
-        <div class="border border-neutral-200 bg-neutral-50/60 px-3 py-2 flex items-center justify-between">
-          <span class="text-neutral-500">LINK</span>
-          <span id="conn-status" class="inline-flex items-center gap-1.5 font-semibold text-amber-600">
-            <span id="conn-dot" class="w-2 h-2 rounded-full bg-amber-500"></span>
-            <span id="conn-text">CONNECTING</span>
-          </span>
-        </div>
-        <div class="border border-neutral-200 bg-neutral-50/60 px-3 py-2 flex items-center justify-between">
-          <span class="text-neutral-500">EVENT</span>
-          <span class="font-semibold text-neutral-900">esp32-msg</span>
-        </div>
-        <div class="border border-neutral-200 bg-neutral-50/60 px-3 py-2 flex items-center justify-between">
-          <span class="text-neutral-500">PREVIEW</span>
-          <span id="preview-mode-badge" class="font-semibold tabular-nums text-neutral-900">MODE 01 (1)</span>
-        </div>
-        <div class="border border-neutral-200 bg-neutral-50/60 px-3 py-2 flex items-center justify-between">
-          <span class="text-neutral-500">ESP32 ACTIVE</span>
-          <span id="server-active-mode" class="font-semibold tabular-nums text-neutral-400">NONE</span>
-        </div>
-      </div>
+      <!-- Compact Connection & Endpoint Bar -->
+      <div class="rounded-xl border border-neutral-200 bg-white px-3.5 py-3 shadow-xs space-y-2.5 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span id="conn-status" class="inline-flex items-center gap-1.5 font-semibold text-amber-600">
+              <span id="conn-dot" class="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+              <span id="conn-text">連線中...</span>
+            </span>
+            <span class="text-neutral-500">預覽 <strong id="preview-mode-badge" class="text-neutral-900">效果 1 · 速度 1</strong></span>
+            <span class="text-neutral-500">裝置目前 <strong id="server-active-mode" class="text-neutral-400">無</strong></span>
+          </div>
 
-      <!-- Endpoint Switcher Bar -->
-      <div class="mt-3 border border-neutral-200 bg-neutral-50/40 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="text-neutral-500 shrink-0">ENDPOINT</span>
-          <span id="active-endpoint-url" class="text-neutral-900 font-semibold truncate"></span>
+          <div class="inline-flex rounded-md border border-neutral-300 bg-neutral-50 p-0.5 shrink-0" role="group" aria-label="切換連線伺服器">
+            <button
+              id="btn-env-prod"
+              type="button"
+              class="px-2.5 py-1 text-[11px] font-semibold rounded transition cursor-pointer"
+            >
+              正式站
+            </button>
+            <button
+              id="btn-env-local"
+              type="button"
+              class="px-2.5 py-1 text-[11px] font-semibold rounded transition cursor-pointer"
+            >
+              本機測試
+            </button>
+          </div>
         </div>
-        <div class="inline-flex border border-neutral-300 bg-white p-0.5 shrink-0" role="group" aria-label="Socket.IO Endpoint Switcher">
-          <button
-            id="btn-env-prod"
-            type="button"
-            class="px-2.5 py-1 text-[11px] font-mono font-semibold transition cursor-pointer"
-          >
-            PROD
-          </button>
-          <button
-            id="btn-env-local"
-            type="button"
-            class="px-2.5 py-1 text-[11px] font-mono font-semibold transition cursor-pointer"
-          >
-            LOCAL
-          </button>
+        <div class="pt-2 border-t border-neutral-100 flex items-center gap-2 min-w-0 text-[11px]">
+          <span class="text-neutral-400 shrink-0">連線伺服器</span>
+          <span id="active-endpoint-url" class="font-mono text-neutral-600 font-medium truncate"></span>
         </div>
       </div>
     </header>
 
-    <!-- Center Stage: 8x Seven-Segment Live Animation Preview HUD -->
-    <section class="mb-7 hud-frame border border-neutral-200 bg-white p-4 sm:p-6">
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-neutral-100">
+    <div class="space-y-6">
+    <!-- SECTION 1: 即時效果預覽 -->
+    <section class="rounded-xl border border-neutral-200 bg-white shadow-xs overflow-hidden">
+      <div class="px-4 py-3.5 sm:px-5 bg-neutral-50 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2.5">
-          <span class="w-1.5 h-4 bg-neutral-900 inline-block"></span>
-          <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-neutral-800">
-            8-Unit 7-Segment Simulation Canvas (2D Coordinate Engine)
+          <span class="inline-flex items-center justify-center w-6 h-6 rounded-md bg-neutral-900 text-white text-[11px] font-mono font-bold shrink-0">01</span>
+          <h2 class="text-base sm:text-lg font-bold tracking-tight text-neutral-950">
+            即時效果預覽
           </h2>
-          <span class="text-[11px] font-mono px-2 py-0.5 border border-emerald-200 bg-emerald-50 text-emerald-700">
-            PREVIEW
+          <span class="text-[11px] font-semibold px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-700">
+            預覽中
           </span>
         </div>
-        <div class="flex items-center gap-3 text-xs font-mono text-neutral-500">
-          <span id="hud-telemetry" class="tabular-nums text-neutral-700">--</span>
-          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none text-[11px] text-neutral-500">
+        <div class="flex items-center gap-3 text-xs text-neutral-500">
+          <span id="hud-telemetry" class="hidden sm:inline font-mono tabular-nums text-neutral-500">--</span>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none text-xs text-neutral-600">
             <input id="toggle-overlay" type="checkbox" checked class="accent-neutral-900 cursor-pointer" />
-            <span>2D HUD BOX</span>
+            <span>顯示軌跡輔助框</span>
           </label>
         </div>
       </div>
 
-      <!-- Unified 8-Digit SVG Canvas (exact 2D physical aspect ratio: pitch=1.35, width=1.0, height=2.0) -->
-      <div class="w-full bg-neutral-50/70 border border-neutral-200 px-3 sm:px-6 py-6 sm:py-8 overflow-x-auto">
-        <div class="min-w-[600px] max-w-4xl mx-auto">
-          <svg
-            id="seg-canvas-svg"
-            viewBox="-25 -22 930 214"
-            class="w-full h-auto block"
-            role="img"
-            aria-label="8 Seven-Segment Display Animation Preview"
-          >
-            <!-- Subtle engineering grid background -->
-            <defs>
-              <pattern id="hud-grid" width="20" height="20" patternUnits="userSpaceOnUse">
-                <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#f0f0f0" stroke-width="1" />
-              </pattern>
-            </defs>
-            <rect x="-25" y="-22" width="930" height="214" fill="url(#hud-grid)" />
+      <div class="p-3.5 sm:p-5">
+        <!-- Unified 8-Digit SVG Canvas -->
+        <div class="w-full rounded-lg bg-neutral-50/70 border border-neutral-200 px-2 sm:px-6 py-4 sm:py-8">
+          <div class="w-full max-w-4xl mx-auto">
+            <svg
+              id="seg-canvas-svg"
+              viewBox="-25 -22 930 214"
+              class="w-full h-auto block"
+              role="img"
+              aria-label="8 顆七段顯示器動畫預覽"
+            >
+              <!-- Subtle engineering grid background -->
+              <defs>
+                <pattern id="hud-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+                  <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#f0f0f0" stroke-width="1" />
+                </pattern>
+              </defs>
+              <rect x="-25" y="-22" width="930" height="214" fill="url(#hud-grid)" />
 
-            <!-- Digit segments group populated once on init -->
-            <g id="digits-layer"></g>
+              <!-- Digit segments group populated once on init -->
+              <g id="digits-layer"></g>
 
-            <!-- Optional 2D physical snake-turn tracking overlay (for Mode 1) -->
-            <g id="hud-snake-overlay" visibility="hidden">
-              <polyline
-                id="hud-snake-body"
-                points=""
-                fill="none"
-                stroke="rgba(5, 150, 105, 0.14)"
-                stroke-width="96"
-                stroke-linecap="square"
-                stroke-linejoin="miter"
-              />
-              <polyline
-                id="hud-snake-spine"
-                points=""
-                fill="none"
-                stroke="#059669"
-                stroke-width="1.5"
-                stroke-dasharray="5 4"
-                stroke-linejoin="miter"
-              />
-              <circle
-                id="hud-snake-head"
-                cx="0"
-                cy="0"
-                r="4"
-                fill="#059669"
-              />
-            </g>
-          </svg>
-        </div>
-      </div>
-
-      <!-- Formula Readout Strip -->
-      <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-neutral-500">
-        <div>
-          <span class="text-neutral-400 mr-1.5">FORMULA:</span>
-          <code id="hud-formula" class="text-neutral-800 bg-neutral-100 px-2 py-0.5 border border-neutral-200">--</code>
-        </div>
-        <span id="hud-active-count" class="tabular-nums">ACTIVE SEGMENTS: 00 / 56</span>
-      </div>
-    </section>
-
-    <!-- Animation Selection Buttons (3 Modes) -->
-    <section class="mb-5">
-      <div class="flex items-center gap-2.5 mb-3">
-        <span class="w-1.5 h-4 bg-neutral-900 inline-block"></span>
-        <h2 class="text-sm font-mono font-semibold uppercase tracking-wider text-neutral-900">
-          選擇特殊動態效果 (點擊即時預覽)
-        </h2>
-      </div>
-
-      <div id="mode-buttons-grid" class="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <!-- Populated from ESP32Animations.MODES -->
-      </div>
-    </section>
-
-    <!-- Speed Adjustment Control (Levels 1 - 3) -->
-    <section class="mb-7 border border-neutral-200 bg-white p-4">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5">
-          <span class="w-1.5 h-4 bg-neutral-900 inline-block"></span>
-          <div>
-            <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-neutral-900">
-              動態速度調整 (SPEED LEVEL 1 – 3)
-            </h2>
-            <p class="text-[11px] font-mono text-neutral-400">
-              目前預設速度為 1 (1× 標準)，切換可即時預覽速度變化
-            </p>
+              <!-- Optional 2D physical snake-turn tracking overlay (for Mode 1) -->
+              <g id="hud-snake-overlay" visibility="hidden">
+                <polyline
+                  id="hud-snake-body"
+                  points=""
+                  fill="none"
+                  stroke="rgba(5, 150, 105, 0.14)"
+                  stroke-width="96"
+                  stroke-linecap="square"
+                  stroke-linejoin="miter"
+                />
+                <polyline
+                  id="hud-snake-spine"
+                  points=""
+                  fill="none"
+                  stroke="#059669"
+                  stroke-width="1.5"
+                  stroke-dasharray="5 4"
+                  stroke-linejoin="miter"
+                />
+                <circle
+                  id="hud-snake-head"
+                  cx="0"
+                  cy="0"
+                  r="4"
+                  fill="#059669"
+                />
+              </g>
+            </svg>
           </div>
         </div>
 
-        <div id="speed-buttons-group" class="grid grid-cols-3 gap-2 sm:w-80" role="group" aria-label="Animation Speed Selector">
+        <!-- Readout Strip -->
+        <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500">
+          <code id="hud-formula" class="hidden">--</code>
+          <span class="text-neutral-500">點擊下方效果即可切換預覽，按下「立即套用到實體裝置」才會改變現場顯示器。</span>
+          <span id="hud-active-count" class="font-mono tabular-nums text-neutral-600">亮起燈段：00 / 56</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: 選擇特殊動態效果 -->
+    <section class="rounded-xl border border-neutral-200 bg-white shadow-xs overflow-hidden">
+      <div class="px-4 py-3.5 sm:px-5 bg-neutral-50 border-b border-neutral-200 flex items-center gap-2.5">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-md bg-neutral-900 text-white text-[11px] font-mono font-bold shrink-0">02</span>
+        <h2 class="text-base sm:text-lg font-bold tracking-tight text-neutral-950">
+          選擇特殊動態效果
+        </h2>
+      </div>
+      <div class="p-3.5 sm:p-5">
+        <div id="mode-buttons-grid" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <!-- Populated from ESP32Animations.MODES -->
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: 播放速度調整 -->
+    <section class="rounded-xl border border-neutral-200 bg-white shadow-xs overflow-hidden">
+      <div class="px-4 py-3.5 sm:px-5 bg-neutral-50 border-b border-neutral-200 flex items-center gap-2.5">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-md bg-neutral-900 text-white text-[11px] font-mono font-bold shrink-0">03</span>
+        <h2 class="text-base sm:text-lg font-bold tracking-tight text-neutral-950">
+          播放速度調整
+        </h2>
+      </div>
+      <div class="p-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p class="text-xs text-neutral-500">
+          預設為標準速度（1 倍速），切換後上方預覽會即時變化。
+        </p>
+        <div id="speed-buttons-group" class="grid grid-cols-3 gap-2 sm:w-80" role="group" aria-label="播放速度選擇">
           <!-- Populated by JS -->
         </div>
       </div>
     </section>
 
-    <!-- Bottom Submit Action Panel -->
-    <section class="hud-frame border border-neutral-200 bg-neutral-50/50 p-4 sm:p-5">
-      <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div class="space-y-1">
-          <div class="flex items-center gap-2 text-xs font-mono">
-            <span class="text-neutral-500">READY TO EMIT:</span>
-            <span id="submit-payload-preview" class="font-bold text-neutral-900 bg-white border border-neutral-300 px-2 py-0.5 tabular-nums">
-              esp32-msg → [1, 8×7(0), 1]
+    <!-- SECTION 4: 套用至實體裝置 -->
+    <section class="rounded-xl border border-neutral-200 bg-white shadow-xs overflow-hidden">
+      <div class="px-4 py-3.5 sm:px-5 bg-neutral-50 border-b border-neutral-200 flex items-center gap-2.5">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-md bg-neutral-900 text-white text-[11px] font-mono font-bold shrink-0">04</span>
+        <h2 class="text-base sm:text-lg font-bold tracking-tight text-neutral-950">
+          套用至實體裝置
+        </h2>
+      </div>
+      <div class="p-3.5 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div class="space-y-1.5 min-w-0 w-full sm:w-auto">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="text-neutral-500">目前選擇</span>
+            <span id="submit-payload-preview" class="font-bold text-neutral-900 bg-neutral-50 rounded border border-neutral-300 px-2.5 py-0.5">
+              效果 1 · 1 倍速
             </span>
           </div>
-          <p id="submit-status-msg" class="text-xs font-mono text-neutral-500">
-            選擇動態與速度預覽確認後，按下右側送出按鍵即可發送 [mode, 8×7(全0), speed] 指令給伺服器與實體 ESP32。
+          <p id="submit-status-msg" class="text-xs text-neutral-500">
+            確認上方動態與速度後，按下按鈕即可讓實體顯示器立即播放此效果。
           </p>
         </div>
 
         <button
           id="btn-emit-esp32"
           type="button"
-          class="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-3 text-xs font-mono font-bold tracking-wider uppercase bg-neutral-900 text-white hover:bg-neutral-700 active:bg-black transition border border-neutral-900 cursor-pointer shrink-0"
+          class="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-3 text-xs font-bold tracking-wide rounded-lg bg-neutral-900 text-white hover:bg-neutral-700 active:bg-black transition border border-neutral-900 cursor-pointer shrink-0"
         >
           <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-          <span id="btn-emit-label">送出指令 [1, 8×7(0), 1]</span>
+          <span id="btn-emit-label">立即套用到實體裝置</span>
         </button>
       </div>
     </section>
+    </div>
 
-    <!-- Footer -->
-    <footer class="mt-5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-neutral-400">
-      <span>2D LUT: DIGIT_PITCH=1.35 · SEG[A..G] → (rx, ry)</span>
-      <span id="socket-id-label">SOCKET ID: --</span>
+    <!-- Minimal Footer -->
+    <footer class="mt-6 flex items-center justify-end text-[11px] font-mono text-neutral-400">
+      <span id="socket-id-label">連線編號：--</span>
     </footer>
   </div>
 
@@ -256,22 +293,22 @@
   >
     <form
       id="admin-login-form"
-      class="w-full max-w-sm border border-neutral-700 bg-neutral-950 text-neutral-100 p-6 shadow-2xl font-mono"
+      class="w-full max-w-sm rounded-xl border border-neutral-700 bg-neutral-950 text-neutral-100 p-6 shadow-2xl"
     >
       <div class="flex items-center justify-between border-b border-neutral-800 pb-3 mb-4">
         <div class="flex items-center gap-2">
-          <span class="bg-white text-black px-1.5 py-0.5 text-[10px] font-bold">LOCK</span>
-          <h2 id="admin-lock-title" class="text-sm font-bold tracking-wider">ESP32 控制台驗證</h2>
+          <span class="bg-white text-black px-1.5 py-0.5 rounded text-[10px] font-bold">驗證</span>
+          <h2 id="admin-lock-title" class="text-sm font-bold tracking-wider">管理員密碼驗證</h2>
         </div>
-        <span id="lock-env-badge" class="text-[10px] text-neutral-400 uppercase">PROD</span>
+        <span id="lock-env-badge" class="text-[10px] font-mono text-neutral-400">正式站</span>
       </div>
 
       <p class="text-xs text-neutral-400 leading-relaxed mb-4">
-        此控制台可直接控制現場實體燈箱，請輸入管理員密碼解鎖。
+        此頁面可直接控制現場實體七段顯示器，請輸入管理員密碼解鎖。
       </p>
 
-      <label for="admin-password-input" class="block text-[10px] uppercase tracking-widest text-neutral-400 mb-1.5">
-        ADMIN PASSWORD
+      <label for="admin-password-input" class="block text-xs text-neutral-400 mb-1.5">
+        管理員密碼
       </label>
       <input
         id="admin-password-input"
@@ -375,6 +412,7 @@
     const submitStatusMsgEl = document.getElementById('submit-status-msg');
     const btnEmitEsp32 = document.getElementById('btn-emit-esp32');
     const btnEmitLabelEl = document.getElementById('btn-emit-label');
+    const consoleMainEl = document.getElementById('console-main');
     const adminLockOverlayEl = document.getElementById('admin-lock-overlay');
     const adminLoginFormEl = document.getElementById('admin-login-form');
     const adminPasswordInputEl = document.getElementById('admin-password-input');
@@ -408,7 +446,7 @@
         label.setAttribute('font-size', '11');
         label.setAttribute('font-weight', '600');
         label.setAttribute('fill', '#737373');
-        label.textContent = `D${d + 1}`;
+        label.textContent = `#${d + 1}`;
         g.appendChild(label);
 
         const digitPolys = [];
@@ -444,21 +482,17 @@
           <button
             type="button"
             data-mode-id="${mode.id}"
-            class="text-left p-4 border transition cursor-pointer flex flex-col justify-between gap-3 ${cardClass}"
+            class="text-left p-4 rounded-lg border transition cursor-pointer flex flex-col justify-between gap-2 ${cardClass}"
           >
             <div>
               <div class="flex items-center justify-between gap-2 mb-2">
-                <span class="text-[11px] font-mono font-bold px-2 py-0.5 border ${badgeClass}">
-                  ${mode.code} · INT ${mode.id}
+                <span class="text-[11px] font-bold px-2 py-0.5 rounded border ${badgeClass}">
+                  效果 ${mode.id}
                 </span>
                 ${isSelected ? '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>' : ''}
               </div>
-              <div class="text-sm font-bold tracking-tight mb-0.5">${mode.name}</div>
-              <div class="text-[11px] font-mono ${subClass} mb-2">${mode.subtitle}</div>
+              <div class="text-sm font-bold tracking-tight mb-1">${mode.name}</div>
               <p class="text-xs leading-relaxed ${descClass}">${mode.description}</p>
-            </div>
-            <div class="pt-2 border-t ${isSelected ? 'border-neutral-700 text-neutral-300' : 'border-neutral-100 text-neutral-500'} text-[10px] font-mono truncate">
-              ${mode.formulaNote}
             </div>
           </button>
         `;
@@ -500,11 +534,10 @@
 
     function syncControlReadouts() {
       const mode = ESP32Animations.getModeById(selectedModeId);
-      const summaryStr = formatPayloadSummary(getCurrentPayload());
-      previewModeBadgeEl.textContent = `${mode.code} · SPD ${selectedSpeed}`;
+      previewModeBadgeEl.textContent = `效果 ${mode.id} · ${selectedSpeed} 倍速`;
       hudFormulaEl.textContent = mode.formulaNote;
-      submitPayloadPreviewEl.textContent = `esp32-msg → ${summaryStr}`;
-      btnEmitLabelEl.textContent = `送出指令 ${summaryStr}`;
+      submitPayloadPreviewEl.textContent = `${mode.name} · ${selectedSpeed} 倍速`;
+      btnEmitLabelEl.textContent = `立即套用（效果 ${mode.id} · ${selectedSpeed} 倍速）`;
     }
 
     function renderSpeedButtons() {
@@ -519,9 +552,9 @@
           <button
             type="button"
             data-speed-val="${spd.value}"
-            class="px-3 py-2 border font-mono transition cursor-pointer flex flex-col items-center justify-center ${btnClass}"
+            class="px-3 py-2 rounded-lg border transition cursor-pointer flex flex-col items-center justify-center ${btnClass}"
           >
-            <span class="text-xs font-bold leading-none">SPEED ${spd.label}</span>
+            <span class="text-xs font-bold leading-none">速度 ${spd.label}</span>
             <span class="text-[10px] mt-1 ${subClass}">${spd.desc}</span>
           </button>
         `;
@@ -573,7 +606,7 @@
       }
 
       hudTelemetryEl.textContent = `${frame.telemetry} · ${speedCfg.multiplier}×`;
-      hudActiveCountEl.textContent = `ACTIVE SEGMENTS: ${String(activeCount).padStart(2, '0')} / 56`;
+      hudActiveCountEl.textContent = `亮起燈段：${String(activeCount).padStart(2, '0')} / 56`;
 
       if (frame.overlaySnake && toggleOverlayEl.checked) {
         const ptsStr = frame.overlaySnake.points
@@ -607,8 +640,8 @@
     function updateEndpointUI() {
       activeEndpointUrlEl.textContent = SOCKET_ENDPOINTS[currentEnv];
 
-      const activeBtnClass = 'px-2.5 py-1 text-[11px] font-mono font-semibold bg-neutral-900 text-white transition cursor-pointer';
-      const inactiveBtnClass = 'px-2.5 py-1 text-[11px] font-mono font-semibold text-neutral-500 hover:text-neutral-900 transition cursor-pointer';
+      const activeBtnClass = 'px-2.5 py-1 text-[11px] font-semibold rounded bg-neutral-900 text-white transition cursor-pointer';
+      const inactiveBtnClass = 'px-2.5 py-1 text-[11px] font-semibold rounded text-neutral-500 hover:text-neutral-900 transition cursor-pointer';
 
       btnEnvProd.className = currentEnv === 'prod' ? activeBtnClass : inactiveBtnClass;
       btnEnvLocal.className = currentEnv === 'local' ? activeBtnClass : inactiveBtnClass;
@@ -617,19 +650,19 @@
     function setConnectionState(state, socketId = '--') {
       if (state === 'online') {
         connStatusEl.className = 'inline-flex items-center gap-1.5 font-semibold text-emerald-700';
-        connDotEl.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
-        connTextEl.textContent = 'ONLINE';
-        socketIdLabelEl.textContent = `SOCKET ID: ${socketId}`;
+        connDotEl.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0';
+        connTextEl.textContent = '已連線';
+        socketIdLabelEl.textContent = `連線編號：${socketId}`;
       } else if (state === 'connecting') {
         connStatusEl.className = 'inline-flex items-center gap-1.5 font-semibold text-amber-600';
-        connDotEl.className = 'w-2 h-2 rounded-full bg-amber-500';
-        connTextEl.textContent = 'CONNECTING';
-        socketIdLabelEl.textContent = 'SOCKET ID: --';
+        connDotEl.className = 'w-2 h-2 rounded-full bg-amber-500 shrink-0';
+        connTextEl.textContent = '連線中...';
+        socketIdLabelEl.textContent = '連線編號：--';
       } else {
         connStatusEl.className = 'inline-flex items-center gap-1.5 font-semibold text-red-600';
-        connDotEl.className = 'w-2 h-2 rounded-full bg-red-500';
-        connTextEl.textContent = 'OFFLINE';
-        socketIdLabelEl.textContent = 'SOCKET ID: --';
+        connDotEl.className = 'w-2 h-2 rounded-full bg-red-500 shrink-0';
+        connTextEl.textContent = '已斷線';
+        socketIdLabelEl.textContent = '連線編號：--';
       }
     }
 
@@ -637,20 +670,19 @@
       if (!Array.isArray(payload) || payload.length !== 3) return;
       const [modeId, matrixVal, speedVal] = payload;
       const mode = ESP32Animations.MODES.find((m) => m.id === Number(modeId));
-      const summaryStr = formatPayloadSummary([modeId, matrixVal, speedVal]);
+      const readableState =
+        Number(modeId) === 0
+          ? `觀眾訊息（停留 ${speedVal} 秒）`
+          : mode
+          ? `效果 ${mode.id}（${speedVal} 倍速）`
+          : `效果 ${modeId}（${speedVal} 倍速）`;
 
-      serverActiveModeEl.textContent = summaryStr;
-      serverActiveModeEl.className = 'font-semibold tabular-nums text-emerald-700';
+      serverActiveModeEl.textContent = readableState;
+      serverActiveModeEl.className = 'font-semibold text-emerald-700';
 
       if (fromBroadcast) {
-        const modeDesc =
-          Number(modeId) === 0
-            ? `觀眾訊息 (MODE 0) · 恆亮 ${speedVal}s`
-            : mode
-            ? `${mode.name} · 速度 ${speedVal}`
-            : `MODE ${modeId} · 速度 ${speedVal}`;
-        submitStatusMsgEl.textContent = `[${formatTime(new Date())}] 伺服器已廣播 esp32-msg = ${summaryStr} (${modeDesc})`;
-        submitStatusMsgEl.className = 'text-xs font-mono text-emerald-700 font-semibold';
+        submitStatusMsgEl.textContent = `[${formatTime(new Date())}] 已同步至實體裝置：${readableState}`;
+        submitStatusMsgEl.className = 'text-xs text-emerald-700 font-semibold';
       }
     }
 
@@ -660,8 +692,9 @@
 
     function showAdminLock(errMsg = '') {
       currentAdminToken = '';
-      lockEnvBadgeEl.textContent = currentEnv.toUpperCase();
+      lockEnvBadgeEl.textContent = currentEnv === 'prod' ? '正式站' : '本機測試';
       adminLoginErrorEl.textContent = errMsg;
+      consoleMainEl.classList.add('hidden');
       adminLockOverlayEl.classList.remove('hidden');
       btnAdminLogoutEl.classList.add('hidden');
       setTimeout(() => adminPasswordInputEl.focus(), 50);
@@ -671,6 +704,7 @@
       adminLoginErrorEl.textContent = '';
       adminPasswordInputEl.value = '';
       adminLockOverlayEl.classList.add('hidden');
+      consoleMainEl.classList.remove('hidden');
       btnAdminLogoutEl.classList.remove('hidden');
     }
 
@@ -808,16 +842,42 @@
         return;
       }
       if (!socket || !socket.connected) {
-        submitStatusMsgEl.textContent = '尚未連線至伺服器，無法送出 esp32-msg 指令。';
-        submitStatusMsgEl.className = 'text-xs font-mono text-red-600 font-semibold';
+        submitStatusMsgEl.textContent = '尚未連線至伺服器，無法套用效果。';
+        submitStatusMsgEl.className = 'text-xs text-red-600 font-semibold';
         return;
       }
 
       const payload = getCurrentPayload();
       socket.emit('esp32-msg', payload);
 
-      submitStatusMsgEl.textContent = `[${formatTime(new Date())}] 已送出 esp32-msg = ${formatPayloadSummary(payload)}，等待伺服器廣播確認...`;
-      submitStatusMsgEl.className = 'text-xs font-mono text-neutral-700';
+      submitStatusMsgEl.textContent = `[${formatTime(new Date())}] 正在同步到實體裝置，請稍候...`;
+      submitStatusMsgEl.className = 'text-xs text-neutral-700';
+    });
+
+    // Top-Right Navigation Menu Toggle
+    const navMenuWrapperEl = document.getElementById('nav-menu-wrapper');
+    const btnNavMenu = document.getElementById('btn-nav-menu');
+    const navMenuDropdownEl = document.getElementById('nav-menu-dropdown');
+
+    function setMenuOpen(open) {
+      navMenuDropdownEl.classList.toggle('hidden', !open);
+      btnNavMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+
+    btnNavMenu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isOpen = !navMenuDropdownEl.classList.contains('hidden');
+      setMenuOpen(!isOpen);
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!navMenuWrapperEl.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') setMenuOpen(false);
     });
 
     // Init

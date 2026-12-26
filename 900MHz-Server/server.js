@@ -236,6 +236,10 @@ app.get('/esp32', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'esp32.html'));
 });
 
+app.get('/history', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'history.html'));
+});
+
 // ============================================================================
 // Admin Auth API (Protects /esp32 Console & Socket.IO Admin Writes)
 // ============================================================================
