@@ -226,19 +226,88 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.static(path.join(__dirname, 'public')));
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const assetHashCache = new Map();
+const renderedHtmlCache = new Map();
 
-app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+function getAssetHash(filename) {
+  const filePath = path.join(PUBLIC_DIR, filename);
+  try {
+    const stat = fs.statSync(filePath);
+    const cached = assetHashCache.get(filename);
+    if (cached && cached.mtimeMs === stat.mtimeMs) {
+      return cached.hash;
+    }
+    const content = fs.readFileSync(filePath);
+    const hash = crypto.createHash('sha256').update(content).digest('hex').slice(0, 10);
+    assetHashCache.set(filename, { mtimeMs: stat.mtimeMs, hash });
+    return hash;
+  } catch {
+    return 'v1';
+  }
+}
+
+function sendVersionedHtml(res, filename) {
+  const filePath = path.join(PUBLIC_DIR, filename);
+  try {
+    const stat = fs.statSync(filePath);
+    const stylesHash = getAssetHash('styles.css');
+    const animHash = getAssetHash('esp32-animations.js');
+    const cacheKey = `${stat.mtimeMs}:${stylesHash}:${animHash}`;
+    const cached = renderedHtmlCache.get(filename);
+
+    let html;
+    if (cached && cached.key === cacheKey) {
+      html = cached.html;
+    } else {
+      html = fs
+        .readFileSync(filePath, 'utf8')
+        .replace(/href="\/styles\.css(?:\?[^"]*)?"/g, `href="/assets/${stylesHash}/styles.css"`)
+        .replace(/src="\/esp32-animations\.js(?:\?[^"]*)?"/g, `src="/assets/${animHash}/esp32-animations.js"`);
+      renderedHtmlCache.set(filename, { key: cacheKey, html });
+    }
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.send(html);
+  } catch {
+    res.status(404).send('Not Found');
+  }
+}
+
+// Versioned immutable static asset routes (prevents Cloudflare / mobile WebView stale CSS/JS cache)
+app.get('/assets/:version/styles.css', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.sendFile(path.join(PUBLIC_DIR, 'styles.css'));
 });
 
-app.get('/esp32', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'esp32.html'));
+app.get('/assets/:version/esp32-animations.js', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.sendFile(path.join(PUBLIC_DIR, 'esp32-animations.js'));
 });
 
-app.get('/history', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'history.html'));
+app.get(['/', '/index.html'], (req, res) => {
+  sendVersionedHtml(res, 'index.html');
 });
+
+app.get(['/esp32', '/esp32.html'], (req, res) => {
+  sendVersionedHtml(res, 'esp32.html');
+});
+
+app.get(['/history', '/history.html'], (req, res) => {
+  sendVersionedHtml(res, 'history.html');
+});
+
+app.use(
+  express.static(PUBLIC_DIR, {
+    index: false,
+    setHeaders(res) {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    }
+  })
+);
 
 // ============================================================================
 // Admin Auth API (Protects /esp32 Console & Socket.IO Admin Writes)
